@@ -279,14 +279,10 @@ fun HomeScreen(
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = scanning != null,
-                    enter = fadeIn(tween(220)) + slideInVertically { it / 2 },
-                    exit = fadeOut(tween(180)) + slideOutVertically { it / 2 },
+                ScanBannerOverlay(
+                    state = scanning,
                     modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
-                    scanning?.let { state -> ScanBanner(state = state) }
-                }
+                )
             }
 
             MiniPlayerBar(app = app, onClick = onOpenPlayer)
@@ -561,6 +557,20 @@ private fun EmptyLibrary(onAdd: () -> Unit, modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
+    }
+}
+
+@Composable
+private fun ScanBannerOverlay(state: ScanState?, modifier: Modifier = Modifier) {
+    var lastState by remember { mutableStateOf(state) }
+    if (state != null) lastState = state
+    AnimatedVisibility(
+        visible = state != null,
+        enter = fadeIn(tween(220)) + slideInVertically { it / 2 },
+        exit = fadeOut(tween(180)) + slideOutVertically { it / 2 },
+        modifier = modifier,
+    ) {
+        lastState?.let { ScanBanner(state = it) }
     }
 }
 
