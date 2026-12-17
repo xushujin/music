@@ -11,16 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -38,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,9 +56,11 @@ import com.azhan.music.ui.common.FavoriteButton
 import com.azhan.music.ui.common.MiniPlayerBar
 import com.azhan.music.ui.common.SongRow
 import com.azhan.music.ui.theme.Neu
-import com.azhan.music.ui.theme.NeuBox
+import com.azhan.music.ui.theme.NeuAccentButton
+import com.azhan.music.ui.theme.NeuButton
 import com.azhan.music.ui.theme.NeuIconButton
 import com.azhan.music.ui.theme.NeuShapes
+import com.azhan.music.ui.theme.neuInset
 import kotlinx.coroutines.launch
 
 @Composable
@@ -70,7 +77,7 @@ fun PlaylistScreen(
     val playlist = remember(playlists, playlistId) { playlists.firstOrNull { it.id == playlistId } }
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmRemove by remember { mutableStateOf(false) }
-    // 删除文件是两步确认：1 = 说明后果，2 = 真正的最后确认
+    // 删除文件是三步流程：1 = 选方式，2 = 说明后果，3 = 最终确认
     var deleteTarget by remember { mutableStateOf<Song?>(null) }
     var deleteStage by remember { mutableStateOf(0) }
 
@@ -94,16 +101,18 @@ fun PlaylistScreen(
         return
     }
 
+    val lyricCount = remember(playlist.songs) { playlist.songs.count { it.lrcUri != null } }
+
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            containerColor = Neu.Background,
-            title = { Text("移除目录", color = Neu.TextPrimary) },
+            shape = NeuShapes.card,
+            containerColor = Neu.SurfaceElevated,
+            titleContentColor = Neu.TextPrimary,
+            textContentColor = Neu.TextSecondary,
+            title = { Text("移除目录", fontWeight = FontWeight.SemiBold) },
             text = {
-                Text(
-                    text = "只会从曲库移除「${playlist.name}」，不会删除你手机上的文件。",
-                    color = Neu.TextSecondary,
-                )
+                Text("只会从曲库移除「${playlist.name}」，不会删除你手机上的文件。")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -113,7 +122,7 @@ fun PlaylistScreen(
                         snackbarHostState.showSnackbar("已移除「${playlist.name}」")
                         onBack()
                     }
-                }) { Text("移除", color = Neu.Accent) }
+                }) { Text("移除", color = Neu.Accent, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmRemove = false }) { Text("取消", color = Neu.TextSecondary) }
@@ -127,7 +136,7 @@ fun PlaylistScreen(
         AlertDialog(
             onDismissRequest = { deleteTarget = null; deleteStage = 0 },
             shape = NeuShapes.card,
-            containerColor = Neu.Background,
+            containerColor = Neu.SurfaceElevated,
             titleContentColor = Neu.TextPrimary,
             textContentColor = Neu.TextSecondary,
             title = { Text("删除「${target.title}」", fontWeight = FontWeight.SemiBold) },
@@ -160,7 +169,7 @@ fun PlaylistScreen(
                             }
                         }
                     }) {
-                        Text("仅移除", color = Neu.Accent)
+                        Text("仅移除", color = Neu.Accent, fontWeight = FontWeight.SemiBold)
                     }
                     TextButton(onClick = { deleteStage = 2 }) {
                         Text("删除文件…", color = MaterialTheme.colorScheme.error)
@@ -180,7 +189,7 @@ fun PlaylistScreen(
         AlertDialog(
             onDismissRequest = { deleteStage = 1 },
             shape = NeuShapes.card,
-            containerColor = Neu.Background,
+            containerColor = Neu.SurfaceElevated,
             titleContentColor = Neu.TextPrimary,
             textContentColor = Neu.TextSecondary,
             title = { Text("删除这个文件？", fontWeight = FontWeight.SemiBold) },
@@ -194,7 +203,7 @@ fun PlaylistScreen(
             },
             confirmButton = {
                 TextButton(onClick = { deleteStage = 3 }) {
-                    Text("继续", color = MaterialTheme.colorScheme.error)
+                    Text("继续", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -205,12 +214,12 @@ fun PlaylistScreen(
         )
     }
 
-    // ---- 第三步，真正的最后确认 ----
+    // ---- 第三步：真正的最后确认 ----
     if (target != null && deleteStage == 3) {
         AlertDialog(
             onDismissRequest = { deleteStage = 2 },
             shape = NeuShapes.card,
-            containerColor = Neu.Background,
+            containerColor = Neu.SurfaceElevated,
             titleContentColor = Neu.TextPrimary,
             textContentColor = Neu.TextSecondary,
             title = { Text("再次确认", fontWeight = FontWeight.SemiBold) },
@@ -228,7 +237,6 @@ fun PlaylistScreen(
                     scope.launch {
                         when (val result = app.library.deleteSong(song.id)) {
                             is DeleteResult.Deleted -> {
-                                // 正在播 / 队列里的这首歌要一起摘掉，否则会播到一个不存在的文件
                                 player.forgetSong(song.id)
                                 app.lyricPrefs.removeOffset(song.id)
                                 snackbarHostState.showSnackbar(
@@ -244,7 +252,7 @@ fun PlaylistScreen(
                         }
                     }
                 }) {
-                    Text("永久删除", color = MaterialTheme.colorScheme.error)
+                    Text("永久删除", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -275,12 +283,11 @@ fun PlaylistScreen(
                 .background(Neu.Background)
                 .padding(padding),
         ) {
-            // 顶部
+            // 顶部栏
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 NeuIconButton(
@@ -290,22 +297,27 @@ fun PlaylistScreen(
                     size = 44.dp,
                     iconSize = 20.dp,
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = playlist.name,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = Neu.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${playlist.songs.size} 首",
+                        text = if (lyricCount > 0) {
+                            "${playlist.songs.size} 首 · $lyricCount 首配词"
+                        } else {
+                            "${playlist.songs.size} 首"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Neu.TextSecondary,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 NeuIconButton(
                     icon = Icons.Filled.Refresh,
                     onClick = {
@@ -321,16 +333,16 @@ fun PlaylistScreen(
                         }
                     },
                     contentDescription = "重新扫描",
-                    size = 44.dp,
+                    size = 42.dp,
                     iconSize = 19.dp,
                     tint = Neu.Accent,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 NeuIconButton(
                     icon = Icons.Filled.Delete,
                     onClick = { confirmRemove = true },
                     contentDescription = "移除目录",
-                    size = 44.dp,
+                    size = 42.dp,
                     iconSize = 19.dp,
                     tint = Neu.TextSecondary,
                 )
@@ -342,9 +354,60 @@ fun PlaylistScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
+                // 快捷播放操作条
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    NeuAccentButton(
+                        onClick = {
+                            player.play(playlist.songs, 0)
+                            onOpenPlayer()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "播放全部",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    NeuButton(
+                        onClick = {
+                            player.play(playlist.songs.shuffled(), 0)
+                            onOpenPlayer()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.Shuffle,
+                            contentDescription = null,
+                            tint = Neu.Accent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "随机聆听",
+                            color = Neu.TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(playlist.songs, key = { _, song -> song.id }) { index, song ->
@@ -371,7 +434,7 @@ fun PlaylistScreen(
                                         iconSize = 17.dp,
                                         tint = Neu.TextSecondary,
                                     )
-                                    Spacer(Modifier.width(2.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     FavoriteButton(isFavorite = song.id in favorites) {
                                         scope.launch { app.library.toggleFavorite(song.id) }
                                     }
@@ -394,12 +457,31 @@ private fun EmptyHint(text: String, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Neu.TextSecondary,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            modifier = Modifier.padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .background(Neu.SurfaceInset, NeuShapes.pill)
+                    .neuInset(NeuShapes.pill, stroke = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FolderOff,
+                    contentDescription = null,
+                    tint = Neu.TextSecondary,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Neu.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
-

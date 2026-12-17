@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 拟态风格：窗口背景直接用主色，避免启动时白屏闪一下 -->
+    <!-- 暖瓷拟态：窗口背景与浅色主底色一致，避免冷启动闪白 -->
     <style name="Theme.LightMusic" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFE7EAF0</item>
+        <item name="android:windowBackground">#FFF3EFEA</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>

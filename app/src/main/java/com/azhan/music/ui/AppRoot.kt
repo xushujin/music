@@ -1,5 +1,13 @@
 package com.azhan.music.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +37,8 @@ object Routes {
     const val LYRICS = "lyrics"
     const val SETTINGS = "settings"
 }
+
+private const val NAV_ANIM_MS = 280
 
 @Composable
 fun AppRoot(app: MusicApp) {
@@ -61,7 +71,34 @@ fun AppRoot(app: MusicApp) {
         player.prepare(playlist.songs, index)
     }
 
-    NavHost(navController = navController, startDestination = Routes.HOME) {
+    NavHost(
+        navController = navController,
+        startDestination = Routes.HOME,
+        enterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(NAV_ANIM_MS, easing = FastOutSlowInEasing),
+                initialOffsetX = { it / 6 },
+            ) + fadeIn(tween(NAV_ANIM_MS))
+        },
+        exitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(NAV_ANIM_MS, easing = FastOutSlowInEasing),
+                targetOffsetX = { -it / 12 },
+            ) + fadeOut(tween(NAV_ANIM_MS - 60))
+        },
+        popEnterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(NAV_ANIM_MS, easing = FastOutSlowInEasing),
+                initialOffsetX = { -it / 12 },
+            ) + fadeIn(tween(NAV_ANIM_MS))
+        },
+        popExitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(NAV_ANIM_MS, easing = FastOutSlowInEasing),
+                targetOffsetX = { it / 6 },
+            ) + fadeOut(tween(NAV_ANIM_MS - 60))
+        },
+    ) {
         composable(Routes.HOME) {
             HomeScreen(
                 app = app,
@@ -100,14 +137,48 @@ fun AppRoot(app: MusicApp) {
                 onOpenPlayer = { navController.navigate(Routes.PLAYER) { launchSingleTop = true } },
             )
         }
-        composable(Routes.PLAYER) {
+        composable(
+            route = Routes.PLAYER,
+            enterTransition = {
+                slideInVertically(
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 4 },
+                ) + fadeIn(tween(260))
+            },
+            exitTransition = {
+                fadeOut(tween(220))
+            },
+            popEnterTransition = {
+                fadeIn(tween(220))
+            },
+            popExitTransition = {
+                slideOutVertically(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 4 },
+                ) + fadeOut(tween(220))
+            },
+        ) {
             PlayerScreen(
                 app = app,
                 onBack = { navController.popBackStack() },
                 onOpenLyrics = { navController.navigate(Routes.LYRICS) { launchSingleTop = true } },
             )
         }
-        composable(Routes.LYRICS) {
+        composable(
+            route = Routes.LYRICS,
+            enterTransition = {
+                slideInVertically(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 6 },
+                ) + fadeIn(tween(240))
+            },
+            popExitTransition = {
+                slideOutVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 6 },
+                ) + fadeOut(tween(200))
+            },
+        ) {
             LyricsScreen(app = app, onBack = { navController.popBackStack() })
         }
     }

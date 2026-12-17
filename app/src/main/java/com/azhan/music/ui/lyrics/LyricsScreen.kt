@@ -2,7 +2,11 @@ package com.azhan.music.ui.lyrics
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -39,8 +43,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +62,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -73,9 +79,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.azhan.music.MusicApp
 import com.azhan.music.data.LyricPrefsState
 import com.azhan.music.lyrics.LyricLine
+import com.azhan.music.ui.common.AcousticDisc
+import com.azhan.music.ui.common.AmbientBreathGlow
+import com.azhan.music.ui.common.audioFormat
 import com.azhan.music.ui.common.findSong
+import com.azhan.music.ui.common.playlistNameOf
 import com.azhan.music.ui.common.rememberLyrics
 import com.azhan.music.ui.theme.Neu
+import com.azhan.music.ui.theme.NeuAccentButton
 import com.azhan.music.ui.theme.NeuBox
 import com.azhan.music.ui.theme.NeuChip
 import com.azhan.music.ui.theme.NeuIconButton
@@ -88,27 +99,22 @@ private val PRESET_COLORS = listOf(
     0xFF69F0AEL, 0xFFB388FFL, 0xFFFFAB40L, 0xFFFF5252L,
 )
 
-/** 白色/近灰在浅色拟态背景上不可见，用这个墨色兜底。 */
-private val InkColor = Color(0xFF2B3040)
+/** 暖瓷浅底下的墨色兜底。 */
+private val InkColor = Color(0xFF282420)
 
-/** 深色皮肤下近白/近灰反过来要用浅色，否则贴在 #23262D 上看不见。 */
-private val InkOnDark = Color(0xFFE8EBF2)
+/** 暖曜深底下的象牙白兜底。 */
+private val InkOnDark = Color(0xFFF3EDE6)
 
 /**
- * 歌词颜色适配当前皮肤。
- *
- * 浅色：保留色相，拉高饱和、压暗明度 —— 原来那套淡色预设（白/淡黄/淡绿）在 #E7EAF0 上几乎看不见。
- * 深色：反过来，提亮明度、略降饱和，深底上才够醒目。
- * 近白/近灰（饱和度很低）没有色相可言，浅色用墨色、深色用浅灰兜底。
- * 色块也显示转换后的颜色，做到所见即所得。
+ * 歌词颜色适配当前皮肤：浅色压暗提饱和，深色提亮润色，做到所见即所得。
  */
 private fun readableColor(argb: Long, dark: Boolean): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(argb.toInt(), hsv)
     return when {
         hsv[1] < 0.2f -> if (dark) InkOnDark else InkColor
-        dark -> Color.hsv(hsv[0], 0.65f, 1f)
-        else -> Color.hsv(hsv[0], 0.88f, 0.5f)
+        dark -> Color.hsv(hsv[0], 0.62f, 0.98f)
+        else -> Color.hsv(hsv[0], 0.85f, 0.50f)
     }
 }
 
@@ -119,20 +125,20 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
     val playlists by app.library.playlists.collectAsStateWithLifecycle()
     val song = remember(playlists, player.currentSongId) { playlists.findSong(player.currentSongId) }
     val songId = song?.id
+    val subtitle = remember(playlists, song) {
+        val listName = playlists.playlistNameOf(song)
+        val fmt = song?.audioFormat.orEmpty()
+        listOfNotNull(listName, fmt.takeIf { it.isNotEmpty() }).joinToString(" · ")
+    }
 
-    // 初值给 1：每次进全屏都强制重读 .lrc，这样在电脑上改完歌词回来就能看到。
-    // 顶栏因此不再放「刷新」按钮——它平时点了没变化，看着像坏了。
-    // （播放页走的仍是缓存，不受影响。）
+    // 每次进入全屏强制重读一次 .lrc，方便后补歌词后立即可见
     var reloadKey by remember { mutableIntStateOf(1) }
     val lyrics = rememberLyrics(app, song, reloadKey)
     val offset = prefs.offsetOf(songId)
 
     val listState = rememberLazyListState()
-
-    // 进入全屏歌词时不自动弹出调整窗，由用户点右上角「调整」或点空白处唤起
     var panelVisible by remember { mutableStateOf(false) }
 
-    // 当前行：依赖 positionMs + 用户偏移。只在行号变化时才触发重组
     val currentIndexState = remember(lyrics, songId) {
         derivedStateOf { lyrics.indexAt(player.positionMs + prefs.offsetOf(songId)) }
     }
@@ -141,7 +147,7 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
     val userScrollUntil = remember { mutableLongStateOf(0L) }
     val programmaticScroll = remember { mutableStateOf(false) }
 
-    // 全屏：隐藏系统栏 + 屏幕常亮
+    // 全屏沉浸：隐藏系统栏 + 屏幕常亮
     val view = LocalView.current
     val activity = LocalContext.current as? Activity
     DisposableEffect(view) {
@@ -184,17 +190,25 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
 
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val lyricColor = readableColor(prefs.color, Neu.palette.isDark)
+    val bgColor = Neu.Background
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Neu.Background)
+            .background(bgColor)
             .windowInsetsPadding(WindowInsets.displayCutout)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) { panelVisible = !panelVisible },
     ) {
+        // 跟随歌词主题色的极克制呼吸氛围光
+        AmbientBreathGlow(
+            isPlaying = player.isPlaying,
+            color = lyricColor,
+            modifier = Modifier.fillMaxSize(),
+        )
+
         if (song == null) {
             Text(
                 text = "还没有在播放的歌曲",
@@ -204,6 +218,7 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
         } else if (lyrics.isEmpty) {
             NoLyricsHint(
                 fileName = song.fileName,
+                isPlaying = player.isPlaying,
                 onReload = { reloadKey++ },
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -213,11 +228,8 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    // 歌词区从顶部按钮栏下方才开始，滚动时不会钻到返回键/标题底下。
-                    // 顶部栏是后绘制的浮层且没有底衬，不预留这段就会和歌词字叠在一起。
                     .padding(top = 72.dp),
-                // 视口被上面截掉一截，留白要略大于「半个视口」才能保证首尾行也能居中
-                contentPadding = PaddingValues(vertical = screenHeight * 0.45f),
+                contentPadding = PaddingValues(vertical = screenHeight * 0.44f),
             ) {
                 itemsIndexed(lyrics.lines) { index, line ->
                     LyricLineRow(
@@ -229,6 +241,30 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
                     )
                 }
             }
+
+            // 顶部边缘柔和渐隐遮罩：让滚动歌词自然融入背景，不硬切
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 68.dp)
+                    .height(54.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(bgColor, Color.Transparent)),
+                    ),
+            )
+
+            // 底部边缘柔和渐隐遮罩
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, bgColor)),
+                    ),
+            )
         }
 
         // 顶部栏
@@ -237,7 +273,7 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NeuIconButton(
@@ -246,10 +282,6 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
                 contentDescription = "返回",
                 size = 44.dp,
                 iconSize = 20.dp,
-                tint = Neu.TextPrimary,
-                color = Neu.Background,
-                highlight = Neu.Highlight,
-                shadow = Neu.Shadow,
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -257,35 +289,45 @@ fun LyricsScreen(app: MusicApp, onBack: () -> Unit) {
                     text = song?.title ?: "",
                     color = Neu.TextPrimary,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = song?.displayArtist.orEmpty(),
-                    color = Neu.TextSecondary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        color = Neu.TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            Spacer(Modifier.width(8.dp))
+            NeuIconButton(
+                icon = if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                onClick = { player.toggle() },
+                contentDescription = if (player.isPlaying) "暂停" else "播放",
+                size = 42.dp,
+                iconSize = 20.dp,
+                tint = Neu.Accent,
+            )
+            Spacer(Modifier.width(8.dp))
             NeuIconButton(
                 icon = Icons.Filled.Tune,
                 onClick = { panelVisible = !panelVisible },
                 contentDescription = "歌词设置",
-                size = 44.dp,
+                size = 42.dp,
                 iconSize = 19.dp,
                 tint = if (panelVisible) Neu.Accent else Neu.TextPrimary,
-                color = Neu.Background,
-                highlight = Neu.Highlight,
-                shadow = Neu.Shadow,
             )
         }
 
         // 底部设置面板（默认收起）
         AnimatedVisibility(
             visible = panelVisible,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            enter = fadeIn(tween(220)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             LyricControlPanel(
@@ -310,32 +352,44 @@ private fun LyricLineRow(
     fontSize: Float,
     onClick: () -> Unit,
 ) {
-    val emphasis by animateFloatAsState(if (isCurrent) 1f else 0f, label = "lyricEmphasis")
-    val textColor = color.copy(alpha = 0.45f + 0.55f * emphasis)
-    val size = fontSize * (0.88f + 0.20f * emphasis)
+    val emphasis by animateFloatAsState(
+        targetValue = if (isCurrent) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+        label = "lyricEmphasis",
+    )
+    val textColor = color.copy(alpha = 0.36f + 0.64f * emphasis)
+    val size = fontSize * (0.86f + 0.22f * emphasis)
+    val pillBg = color.copy(alpha = (if (Neu.palette.isDark) 0.10f else 0.06f) * emphasis)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(pillBg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = line.text,
             color = textColor,
             fontSize = size.sp,
-            lineHeight = (size * 1.35f).sp,
+            lineHeight = (size * 1.38f).sp,
             fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
             textAlign = TextAlign.Center,
         )
         line.translation?.let { translation ->
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = translation,
-                color = textColor.copy(alpha = textColor.alpha * 0.72f),
-                fontSize = (size * 0.78f).sp,
-                lineHeight = (size * 0.78f * 1.3f).sp,
+                color = textColor.copy(alpha = textColor.alpha * 0.74f),
+                fontSize = (size * 0.76f).sp,
+                lineHeight = (size * 0.76f * 1.32f).sp,
                 textAlign = TextAlign.Center,
             )
         }
@@ -356,21 +410,17 @@ private fun LyricControlPanel(
     NeuBox(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = Neu.Background,
-        blur = 14.dp,
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        shape = RoundedCornerShape(26.dp),
+        blur = 16.dp,
         offset = 6.dp,
-        highlight = Neu.Highlight,
-        shadow = Neu.Shadow,
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "歌词设置",
                     color = Neu.TextPrimary,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
@@ -381,9 +431,6 @@ private fun LyricControlPanel(
                     size = 34.dp,
                     iconSize = 16.dp,
                     tint = Neu.TextSecondary,
-                    color = Neu.Background,
-                    highlight = Neu.Highlight,
-                    shadow = Neu.Shadow,
                 )
             }
 
@@ -401,7 +448,7 @@ private fun LyricControlPanel(
                     text = offsetLabel(offset),
                     color = if (offset == 0L) Neu.TextPrimary else Neu.Accent,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.width(10.dp))
                 NeuChip(
@@ -424,9 +471,8 @@ private fun LyricControlPanel(
             }
 
             Spacer(Modifier.height(8.dp))
-
             Text(
-                text = "点「+」让歌词提前出现（歌词比人声慢时用），设置按歌曲分别记住",
+                text = "点「+」让歌词提前出现（歌词比人声慢时用），按歌曲分别记忆",
                 color = Neu.TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
             )
@@ -434,28 +480,45 @@ private fun LyricControlPanel(
             Spacer(Modifier.height(16.dp))
 
             // ---- 颜色 ----
-            Text("颜色", color = Neu.TextSecondary, style = MaterialTheme.typography.labelMedium)
+            Text("歌词配色", color = Neu.TextSecondary, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 PRESET_COLORS.forEach { preset ->
                     val selected = preset == color
+                    val swatchColor = readableColor(preset, Neu.palette.isDark)
+                    val ringPadding by animateDpAsState(
+                        targetValue = if (selected) 3.dp else 0.dp,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
+                        label = "swatchRing",
+                    )
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(readableColor(preset, Neu.palette.isDark))
+                            .size(36.dp)
                             .border(
-                                width = if (selected) 3.dp else 1.dp,
-                                color = if (selected) Neu.TextPrimary else Neu.Shadow,
+                                width = if (selected) 2.dp else 0.dp,
+                                color = if (selected) swatchColor else Color.Transparent,
                                 shape = CircleShape,
                             )
-                            .clickable { onColor(preset) },
+                            .padding(ringPadding)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = 1.dp,
+                                color = Neu.Shadow.copy(alpha = 0.35f),
+                                shape = CircleShape,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onColor(preset) },
                     )
                 }
             }
+
             Spacer(Modifier.height(16.dp))
 
             // ---- 字号 ----
@@ -476,6 +539,7 @@ private fun LyricControlPanel(
                     text = fontSize.toInt().toString(),
                     color = Neu.TextPrimary,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 18.dp),
                 )
                 NeuChip(
@@ -507,6 +571,7 @@ private fun OffsetChip(
 @Composable
 private fun NoLyricsHint(
     fileName: String?,
+    isPlaying: Boolean,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -515,25 +580,35 @@ private fun NoLyricsHint(
         modifier = modifier.padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        AcousticDisc(isPlaying = isPlaying, size = 128.dp, showBreathRing = true)
+        Spacer(Modifier.height(22.dp))
         Text(
             text = "没有找到歌词",
             color = Neu.TextPrimary,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
             text = if (expected == null) {
                 "把 .lrc 歌词文件放在音乐文件旁边即可"
             } else {
-                "把 $expected 放在音乐文件同一个目录里，再点下面的按钮"
+                "把 $expected 放在音乐文件同目录后，点击下方重新加载"
             },
             color = Neu.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
+            lineHeight = 20.sp,
         )
-        Spacer(Modifier.height(20.dp))
-        NeuChip(text = "重新加载歌词", onClick = onReload, accent = true)
+        Spacer(Modifier.height(22.dp))
+        NeuAccentButton(onClick = onReload) {
+            Text(
+                text = "重新加载歌词",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 

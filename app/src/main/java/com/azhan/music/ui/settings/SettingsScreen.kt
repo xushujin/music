@@ -1,6 +1,7 @@
 package com.azhan.music.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,13 +9,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -32,37 +41,38 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.azhan.music.BuildConfig
 import com.azhan.music.MusicApp
 import com.azhan.music.data.SleepAction
 import com.azhan.music.data.ThemeMode
 import com.azhan.music.ui.theme.Neu
+import com.azhan.music.ui.theme.NeuAccentButton
 import com.azhan.music.ui.theme.NeuBox
 import com.azhan.music.ui.theme.NeuButton
 import com.azhan.music.ui.theme.NeuIconButton
 import com.azhan.music.ui.theme.NeuSegmented
 import com.azhan.music.ui.theme.NeuShapes
 import com.azhan.music.ui.theme.NeuSwitch
+import com.azhan.music.ui.theme.neuInset
 import com.azhan.music.update.UpdateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * 设置页：全局配置 + 关于软件。
- * 外观（深色/浅色）**故意没有** —— 拟态风格依赖"元素与背景同色、靠阴影分层"，
- * 深色背景上阴影会糊成一片，所以 App 固定浅色（见 README「设计取舍」）。
+ * 设置页：播放 / 外观 / 定时退出 / 数据 / 更新 / 关于。
  *
- * 「数据」区的操作反馈**不走系统 Toast**：
- * App 不申请通知权限，而国内 ROM 常把 Toast 与通知开关绑定，通知关掉后 Toast 会被系统丢掉，
- * 用户点了会以为没反应。这里改成 Snackbar + 卡片里保留一行「上次操作」结果，必定可见。
- * 扫描期间按钮禁用并显示实时进度，避免重复点击叠加多次扫描。
+ * 「数据」区的操作反馈走页面内 Snackbar + 卡片底部「上次操作」，不依赖易被系统吞掉的 Toast。
  */
 @Composable
 fun SettingsScreen(
@@ -80,7 +90,6 @@ fun SettingsScreen(
     var rescanning by remember { mutableStateOf(false) }
     var confirmClearFavorites by remember { mutableStateOf(false) }
     var showInstallHint by remember { mutableStateOf(false) }
-    // 卡片里保留最近一次操作的结果：Snackbar 会自己消失，这行不会
     var lastResult by remember { mutableStateOf<String?>(null) }
 
     val songCount = remember(playlists) { playlists.sumOf { it.songs.size } }
@@ -110,8 +119,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 NeuIconButton(
@@ -121,18 +129,21 @@ fun SettingsScreen(
                     size = 44.dp,
                     iconSize = 20.dp,
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(14.dp))
                 Text(
                     text = "设置",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = Neu.TextPrimary,
                     modifier = Modifier.weight(1f),
                 )
             }
 
             // ---- 播放 ----
-            SettingCard(title = "播放") {
+            SettingCard(
+                title = "播放",
+                icon = Icons.Filled.PlayCircleOutline,
+            ) {
                 SwitchRow(
                     title = "启动时恢复上次播放",
                     subtitle = "只把上次那首歌装回播放器，不会自动开始播放",
@@ -146,7 +157,8 @@ fun SettingsScreen(
             // ---- 外观 ----
             SettingCard(
                 title = "外观",
-                subtitle = "深色是单独一套拟态配色，光晕强度另外调过，不是简单反色",
+                icon = Icons.Filled.Palette,
+                subtitle = "暖瓷宣纸（浅色）与暖曜黑胶（深色）双套声学拟态皮肤",
             ) {
                 NeuSegmented(
                     options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
@@ -158,8 +170,8 @@ fun SettingsScreen(
                     label = {
                         when (it) {
                             ThemeMode.SYSTEM -> "跟随系统"
-                            ThemeMode.LIGHT -> "浅色"
-                            ThemeMode.DARK -> "深色"
+                            ThemeMode.LIGHT -> "暖瓷浅色"
+                            ThemeMode.DARK -> "黑胶深色"
                         }
                     },
                 )
@@ -168,7 +180,8 @@ fun SettingsScreen(
             // ---- 定时退出 ----
             SettingCard(
                 title = "定时退出",
-                subtitle = "倒计时到点后的默认动作，播放页里可以临时改",
+                icon = Icons.Filled.Timer,
+                subtitle = "倒计时到点后的默认动作",
             ) {
                 NeuSegmented(
                     options = listOf(SleepAction.EXIT, SleepAction.PAUSE),
@@ -187,6 +200,7 @@ fun SettingsScreen(
             // ---- 数据 ----
             SettingCard(
                 title = "数据",
+                icon = Icons.Filled.Storage,
                 subtitle = if (playlists.isEmpty()) {
                     "还没有添加目录"
                 } else {
@@ -226,7 +240,6 @@ fun SettingsScreen(
                     },
                 )
 
-                // 扫描进度：目录名 + 已找到数量，每进一个目录刷新一次
                 if (rescanning) {
                     val progress = scanning
                     Text(
@@ -237,8 +250,8 @@ fun SettingsScreen(
                             append(" · 已找到 ${progress?.found ?: 0} 首")
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Neu.TextSecondary,
-                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp),
+                        color = Neu.Accent,
+                        modifier = Modifier.padding(start = 6.dp, top = 8.dp, end = 6.dp),
                     )
                 }
 
@@ -273,7 +286,7 @@ fun SettingsScreen(
                         text = "上次操作：$text",
                         style = MaterialTheme.typography.bodySmall,
                         color = Neu.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                 }
             }
@@ -281,15 +294,24 @@ fun SettingsScreen(
             // ---- 更新 ----
             SettingCard(
                 title = "更新",
-                subtitle = "只有你点「检查更新」时才会访问 GitHub，不自动联网、不上报任何信息",
+                icon = Icons.Filled.SystemUpdate,
+                subtitle = "只有点击「检查更新」时才会访问 GitHub，不自动联网、不上报任何信息",
             ) {
-                Text(
-                    text = "当前版本 v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = Neu.TextPrimary,
-                )
-                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "当前版本",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Neu.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Neu.TextPrimary,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
 
                 when (val state = updateState) {
                     UpdateState.Idle -> ActionButton(text = "检查更新") { app.update.check() }
@@ -300,7 +322,7 @@ fun SettingsScreen(
                         Text(
                             text = "已是最新版本",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Neu.TextSecondary,
+                            color = Neu.Accent,
                         )
                         Spacer(Modifier.height(10.dp))
                         ActionButton(text = "再检查一次") { app.update.check() }
@@ -308,9 +330,9 @@ fun SettingsScreen(
 
                     is UpdateState.Available -> {
                         Text(
-                            text = "发现 v${state.version} · ${formatSize(state.sizeBytes)}",
+                            text = "发现新版本 v${state.version} · ${formatSize(state.sizeBytes)}",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             color = Neu.Accent,
                         )
                         if (state.notes.isNotBlank()) {
@@ -324,8 +346,18 @@ fun SettingsScreen(
                             )
                         }
                         Spacer(Modifier.height(12.dp))
-                        ActionButton(text = "下载更新") { app.update.download() }
-                        Spacer(Modifier.height(6.dp))
+                        NeuAccentButton(
+                            onClick = { app.update.download() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "下载更新",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
                         TextButton(
                             onClick = { app.update.openReleasePage(state.pageUrl) },
                             modifier = Modifier.fillMaxWidth(),
@@ -335,8 +367,6 @@ fun SettingsScreen(
                     }
 
                     is UpdateState.Downloading -> {
-                        // 服务器没给 Content-Length 时（少数代理/重定向会丢），total 会是 0：
-                        // 这时别硬算百分比，改成不确定态进度条，只报已下载体积。
                         val totalKnown = state.total > 0
                         Text(
                             text = if (totalKnown) {
@@ -349,24 +379,33 @@ fun SettingsScreen(
                             color = Neu.TextSecondary,
                         )
                         Spacer(Modifier.height(10.dp))
-                        val barModifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                        if (totalKnown) {
-                            LinearProgressIndicator(
-                                progress = { state.progress },
-                                modifier = barModifier,
-                                color = Neu.Accent,
-                                trackColor = Neu.Shadow.copy(alpha = 0.25f),
-                                strokeCap = StrokeCap.Round,
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                modifier = barModifier,
-                                color = Neu.Accent,
-                                trackColor = Neu.Shadow.copy(alpha = 0.25f),
-                                strokeCap = StrokeCap.Round,
-                            )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(NeuShapes.pill)
+                                .background(Neu.SurfaceInset)
+                                .neuInset(NeuShapes.pill, stroke = 1.5.dp),
+                        ) {
+                            val barModifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                            if (totalKnown) {
+                                LinearProgressIndicator(
+                                    progress = { state.progress },
+                                    modifier = barModifier,
+                                    color = Neu.Accent,
+                                    trackColor = Color.Transparent,
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = barModifier,
+                                    color = Neu.Accent,
+                                    trackColor = Color.Transparent,
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            }
                         }
                     }
 
@@ -374,11 +413,21 @@ fun SettingsScreen(
                         Text(
                             text = "下载完成，可以安装了",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Neu.TextSecondary,
+                            color = Neu.Accent,
                         )
                         Spacer(Modifier.height(10.dp))
-                        ActionButton(text = "安装 v${state.version}") {
-                            if (!app.update.install(state.file)) showInstallHint = true
+                        NeuAccentButton(
+                            onClick = {
+                                if (!app.update.install(state.file)) showInstallHint = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "安装 v${state.version}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
 
@@ -395,19 +444,32 @@ fun SettingsScreen(
             }
 
             // ---- 关于 ----
-            SettingCard(title = "关于") {
-                Text(
-                    text = "轻响 · 本地音乐播放器   v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = Neu.TextPrimary,
-                )
+            SettingCard(
+                title = "关于",
+                icon = Icons.Filled.Info,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "轻响 · 本地音乐播放器",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Neu.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Neu.Accent,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "只播放你手机里已有的音频，音频不上传、不申请存储权限。" +
                         "目录通过系统文件选择器授权，随时可以在列表里移除。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Neu.TextSecondary,
+                    lineHeight = 20.sp,
                 )
             }
 
@@ -415,20 +477,15 @@ fun SettingsScreen(
         }
     }
 
-    // 清空收藏是破坏性操作，先确认再执行
+    // 清空收藏确认
     if (confirmClearFavorites) {
         AlertDialog(
             onDismissRequest = { confirmClearFavorites = false },
             shape = NeuShapes.card,
-            containerColor = Neu.Background,
+            containerColor = Neu.SurfaceElevated,
             titleContentColor = Neu.TextPrimary,
             textContentColor = Neu.TextSecondary,
-            title = {
-                Text(
-                    text = "清空收藏？",
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
+            title = { Text(text = "清空收藏？", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     text = "将从收藏里移除 $favoriteCount 首歌曲，音频文件本身不会被删除。" +
@@ -447,7 +504,7 @@ fun SettingsScreen(
                         }
                     },
                 ) {
-                    Text("清空", color = MaterialTheme.colorScheme.error)
+                    Text("清空", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -458,12 +515,12 @@ fun SettingsScreen(
         )
     }
 
-    // 系统不允许安装未知应用时的引导
+    // 允许安装未知应用引导
     if (showInstallHint) {
         AlertDialog(
             onDismissRequest = { showInstallHint = false },
             shape = NeuShapes.card,
-            containerColor = Neu.Background,
+            containerColor = Neu.SurfaceElevated,
             titleContentColor = Neu.TextPrimary,
             textContentColor = Neu.TextSecondary,
             title = { Text("需要允许安装应用", fontWeight = FontWeight.SemiBold) },
@@ -480,7 +537,7 @@ fun SettingsScreen(
                         app.update.openInstallPermission()
                     },
                 ) {
-                    Text("去设置", color = Neu.Accent)
+                    Text("去设置", color = Neu.Accent, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -499,40 +556,58 @@ private fun formatSize(bytes: Long): String = when {
     else -> String.format(Locale.CHINA, "%.1f MB", bytes / 1024f / 1024f)
 }
 
-/** 分区卡片：标题 + 可选副标题 + 一块凹陷留白的拟态面板。 */
+/** 分区卡片：带小图标标题 + 副标题 + 温润拟态卡片。 */
 @Composable
 private fun SettingCard(
     title: String,
+    icon: ImageVector,
     subtitle: String? = null,
     content: @Composable () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = Neu.TextPrimary,
-            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 2.dp),
-        )
+        Row(
+            modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .background(Neu.Accent.copy(alpha = if (Neu.palette.isDark) 0.18f else 0.12f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Neu.Accent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Neu.TextPrimary,
+            )
+        }
         if (subtitle != null) {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = Neu.TextSecondary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
             )
         }
         Spacer(Modifier.height(6.dp))
         NeuBox(
             modifier = Modifier.fillMaxWidth(),
             shape = NeuShapes.card,
-            color = Neu.Background,
         ) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) { content() }
+            Column(Modifier.fillMaxWidth().padding(15.dp)) { content() }
         }
     }
 }
@@ -549,9 +624,18 @@ private fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = Neu.TextPrimary)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Neu.TextSecondary)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = Neu.TextPrimary,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Neu.TextSecondary,
+            )
         }
         Spacer(Modifier.width(12.dp))
         NeuSwitch(checked = checked, onCheckedChange = onCheckedChange)
@@ -572,7 +656,8 @@ private fun ActionButton(
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) Neu.TextPrimary else Neu.TextSecondary.copy(alpha = 0.45f),
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) Neu.TextPrimary else Neu.TextSecondary.copy(alpha = 0.42f),
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f),
         )

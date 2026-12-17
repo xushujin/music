@@ -1,44 +1,58 @@
 package com.azhan.music.ui.common
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.azhan.music.data.Song
 import com.azhan.music.ui.theme.Neu
-import com.azhan.music.ui.theme.NeuIconButton
 import com.azhan.music.ui.theme.NeuShapes
 import com.azhan.music.ui.theme.neuInset
+import com.azhan.music.ui.theme.neuRaised
+import com.azhan.music.ui.theme.neuRim
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 /**
- * 歌曲行。播放列表页和收藏页共用。
+ * 歌曲行。播放列表页、收藏页、搜索页共用。
  *
- * @param subtitle 副标题。为 null 时用 song.displayArtist（本 App 不读标签，实际是「未知艺术家」）；
- *                 全局搜索结果会传所属目录名进来，比「未知艺术家」有用得多。
- * @param trailing 尾部控件插槽（收藏红心之类）。为 null 时不留空位。
+ * - 当前播放行采用温润内凹底衬 + 左侧琥珀指示条 + 律动声波柱；
+ * - 彻底去除「未知艺术家」，改用音频格式微徽章（FLAC/MP3 等）+ 可选目录名 + LRC 歌词标。
  */
 @Composable
 fun SongRow(
@@ -50,82 +64,127 @@ fun SongRow(
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    // 正在播放的那一行做成凹陷态，其他行保持平坦（列表里每个都做阴影会很重）
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 700f),
+        label = "songRowScale",
+    )
+
     val shape = NeuShapes.chip
+    val accent = Neu.Accent
+    val activeBg = if (Neu.palette.isDark) {
+        Neu.SurfaceElevated
+    } else {
+        Neu.SurfaceInset
+    }
     val decorated = if (isCurrent) {
         Modifier
-            .background(Neu.Background, shape)
-            .neuInset(shape, stroke = 2.5.dp)
+            .background(activeBg, shape)
+            .neuInset(shape, stroke = 2.dp)
+            .neuRim(shape, rimLight = accent.copy(alpha = 0.28f), rimDark = accent.copy(alpha = 0.10f))
+    } else if (pressed) {
+        Modifier.background(Neu.SurfaceInset.copy(alpha = 0.55f), shape)
     } else {
         Modifier
     }
 
+    val format = remember(song.fileName) { song.audioFormat }
+    val lossless = remember(song.fileName) { song.isLossless }
+    val secondaryText = subtitle ?: remember(song.relPath) { song.subFolder }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .then(decorated)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
             )
-            // end 留窄一点，给尾部按钮腾位置
-            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 10.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+        // 当前播放的左侧琥珀指示细条
+        if (isCurrent) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .background(accent, RoundedCornerShape(50)),
+            )
+            Spacer(Modifier.width(7.dp))
+        } else {
+            Spacer(Modifier.width(4.dp))
+        }
+
+        // 序号 / 律动声波
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
             if (isCurrent) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.GraphicEq else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = null,
-                    tint = Neu.Accent,
-                    modifier = Modifier.size(19.dp),
+                AudioWaveBars(
+                    isPlaying = isPlaying,
+                    color = accent,
+                    barCount = 3,
+                    modifier = Modifier.size(width = 16.dp, height = 15.dp),
                 )
             } else {
                 Text(
-                    text = "${index + 1}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Neu.TextSecondary,
+                    text = String.format(Locale.US, "%02d", index + 1),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Neu.TextSecondary.copy(alpha = 0.72f),
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
+
+        Spacer(Modifier.width(10.dp))
+
         Column(Modifier.weight(1f)) {
             Text(
                 text = song.title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isCurrent) Neu.Accent else Neu.TextPrimary,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isCurrent) accent else Neu.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = subtitle ?: song.displayArtist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Neu.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                if (format.isNotEmpty()) {
+                    MicroBadge(text = format, highlighted = lossless)
+                }
                 if (song.lrcUri != null) {
-                    Spacer(Modifier.width(8.dp))
+                    if (format.isNotEmpty()) Spacer(Modifier.width(5.dp))
+                    MicroBadge(text = "LRC", highlighted = true)
+                }
+                if (!secondaryText.isNullOrBlank()) {
+                    Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "歌词",
+                        text = secondaryText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Neu.Accent,
+                        color = Neu.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             }
         }
+
         if (song.durationMs > 0) {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = formatTime(song.durationMs),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = Neu.TextSecondary,
             )
         }
+
         trailing?.let {
             Spacer(Modifier.width(4.dp))
             it()
@@ -134,8 +193,8 @@ fun SongRow(
 }
 
 /**
- * 收藏红心：已收藏=实心强调色，未收藏=空心次要色。
- * 注意 `onClick` 放在最后 —— 这样调用处可以写成 `FavoriteButton(isFavorite) { ... }`。
+ * 带心跳弹性动效的收藏红心按钮：
+ * 已收藏使用温润朱砂红 [Neu.Heart]，点击收藏时触发轻微心跳放大回弹。
  */
 @Composable
 fun FavoriteButton(
@@ -143,12 +202,71 @@ fun FavoriteButton(
     size: Dp = 38.dp,
     onClick: () -> Unit,
 ) {
-    NeuIconButton(
-        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-        onClick = onClick,
-        contentDescription = if (isFavorite) "取消收藏" else "收藏",
-        size = size,
-        iconSize = 18.dp,
-        tint = if (isFavorite) Neu.Accent else Neu.TextSecondary,
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var pulse by remember { mutableStateOf(false) }
+    var lastFavorite by remember { mutableStateOf(isFavorite) }
+
+    LaunchedEffect(isFavorite) {
+        if (!lastFavorite && isFavorite) {
+            pulse = true
+            delay(140)
+            pulse = false
+        }
+        lastFavorite = isFavorite
+    }
+
+    val iconScale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.84f
+            pulse -> 1.24f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "heartBounce",
     )
+    val tint by animateColorAsState(
+        targetValue = if (isFavorite) Neu.Heart else Neu.TextSecondary,
+        animationSpec = tween(durationMillis = 200),
+        label = "heartColor",
+    )
+
+    val shape = NeuShapes.pill
+    val decorated = if (pressed) {
+        Modifier
+            .background(Neu.SurfaceInset, shape)
+            .neuInset(shape, stroke = 2.dp)
+    } else {
+        Modifier
+            .neuRaised(shape, blur = 8.dp, offset = 3.dp)
+            .background(Brush.linearGradient(listOf(Neu.SurfaceElevated, Neu.Background)), shape)
+            .neuRim(shape)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(decorated)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+            tint = tint,
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
+        )
+    }
 }

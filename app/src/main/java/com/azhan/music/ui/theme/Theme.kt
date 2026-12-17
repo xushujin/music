@@ -14,52 +14,49 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 /**
- * 拟态皮肤：浅色 / 深色两套，都是「元素与背景同色、靠双向光晕分层」。
- *
- * 深色不是把浅色反色 —— 纯黑背景上暗影没地方画，层次会糊掉，
- * 所以深色用 #23262D 这种「比黑亮一档」的底色，高光收弱、暗影加重（见 [DarkNeuPalette]）。
+ * 暖瓷声学拟态皮肤：浅色「暖瓷宣纸」/ 深色「暖曜黑胶」两套独立配色。
  */
 private fun NeuPalette.toColorScheme() = if (isDark) {
     darkColorScheme(
         primary = accent,
-        onPrimary = Color(0xFF10131A),
-        primaryContainer = background,
+        onPrimary = Color(0xFF1A1410),
+        primaryContainer = surfaceElevated,
         onPrimaryContainer = accent,
         secondary = accentSoft,
-        onSecondary = Color(0xFF10131A),
-        tertiary = accentSoft,
+        onSecondary = Color(0xFF1A1410),
+        tertiary = heart,
         background = background,
         onBackground = textPrimary,
-        surface = background,
+        surface = surfaceElevated,
         onSurface = textPrimary,
-        surfaceVariant = background,
+        surfaceVariant = surfaceInset,
         onSurfaceVariant = textSecondary,
-        surfaceContainer = background,
-        surfaceContainerHigh = background,
+        surfaceContainer = surfaceElevated,
+        surfaceContainerHigh = surfaceElevated,
         outline = textSecondary,
         outlineVariant = shadow,
-        error = Color(0xFFFF7A7A),
+        error = Color(0xFFF2736A),
     )
 } else {
     lightColorScheme(
         primary = accent,
         onPrimary = Color.White,
-        primaryContainer = background,
+        primaryContainer = surfaceElevated,
         onPrimaryContainer = accent,
         secondary = accentSoft,
         onSecondary = Color.White,
-        tertiary = accentSoft,
+        tertiary = heart,
         background = background,
         onBackground = textPrimary,
-        surface = background,
+        surface = surfaceElevated,
         onSurface = textPrimary,
-        surfaceVariant = background,
+        surfaceVariant = surfaceInset,
         onSurfaceVariant = textSecondary,
-        surfaceContainer = background,
-        surfaceContainerHigh = background,
+        surfaceContainer = surfaceElevated,
+        surfaceContainerHigh = surfaceElevated,
         outline = textSecondary,
         outlineVariant = shadow,
-        error = Color(0xFFD9534F),
+        error = Color(0xFFD64C42),
     )
 }
 
@@ -74,7 +71,7 @@ fun MusicTheme(
     val palette = if (darkTheme) DarkNeuPalette else LightNeuPalette
     val colorScheme = remember(palette) { palette.toColorScheme() }
 
-    // 状态栏/导航栏图标颜色要跟着皮肤走：深色皮肤配浅色图标，否则白底白字看不见
+    // 状态栏/导航栏图标颜色跟着皮肤走：深色皮肤配浅色图标，浅色皮肤配深色图标
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

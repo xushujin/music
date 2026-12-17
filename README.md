@@ -84,8 +84,8 @@
 - **关于**：版本号（读 `BuildConfig.VERSION_NAME`）与一句话说明
 
 > **深色皮肤不是把浅色反色**：拟态靠"元素与背景同色、用一亮一暗两圈光晕分层"，
-> 纯黑背景上暗影无处可画、层次会糊。所以深色用 `#23262D`（比纯黑亮一档）做底，
-> 暗影接近黑、高光只留一点，见 `DarkNeuPalette` 里那组 alpha。
+> 纯黑背景上暗影无处可画、层次会糊。v2.0.0 升级为「暖瓷宣纸 `#F3EFEA`」浅色与「暖曜黑胶 `#1A1816`」深色，
+> 搭配陶土琥珀强调色、二次衰减光晕与 1px 受光高光边，见 `LightNeuPalette` / `DarkNeuPalette`。
 > 状态栏/导航栏图标颜色会跟着皮肤切（`WindowCompat` 的 `isAppearanceLightStatusBars`）。
 
 ### 7. 应用内更新
@@ -136,9 +136,9 @@ music/
         │   └── UpdateManager.kt        # 应用内更新（GitHub Releases → 下载 → 交给系统安装器）
         └── ui/
             ├── AppRoot.kt              # 导航（7 个页面，字符串路由）+ 启动恢复上次播放
-            ├── theme/Theme.kt          # 浅色/深色拟态主题（LocalNeu 提供配色）
-            ├── theme/Neumorphism.kt    # 拟态设计系统（NeuBox / NeuButton / NeuIconButton / NeuChip / NeuSwitch / NeuSegmented / NeuSlider）
-            ├── common/                 # 时间格式化、歌词记忆、迷你播放条、歌曲行 SongRow、搜索框
+            ├── theme/Theme.kt          # 暖瓷浅色 / 黑胶深色双套主题（LocalNeu 提供配色）
+            ├── theme/Neumorphism.kt    # 暖瓷拟态设计系统（NeuBox / NeuButton / NeuAccentButton / NeuIconButton / NeuAccentIconButton / NeuChip / NeuSwitch / NeuSegmented / NeuSlider）
+            ├── common/                 # 时间格式化、歌词记忆、声学视觉组件 AcousticVisuals、迷你播放条、歌曲行 SongRow、搜索框
             ├── home/HomeScreen.kt      # 目录列表 + 收藏 / 搜索 / 设置入口
             ├── favorites/FavoritesScreen.kt  # 收藏列表
             ├── search/SearchScreen.kt        # 全局搜索（跨所有目录）
@@ -152,7 +152,23 @@ music/
 
 ## 二·五、实测验证记录
 
-> 这里的 v1.x 是**文档迭代标签**，不等于 APK 的 `versionName`（当前是 `1.9.0` / `versionCode 15`）。
+> 这里的 v1.x / v2.x 是**文档迭代标签**，当前 APK 为 `2.0.0` / `versionCode 16`。
+
+### v2.0.0 · UI 全面重构（暖瓷声学拟态 · 质感与动效升级）
+
+从冷灰单调拟态升级为「**暖瓷宣纸 × 暖曜黑胶 × 陶土琥珀**」声学器物视觉体系，全 7 个页面与底层组件统一焕新：
+
+| 改动 | 说明 |
+|---|---|
+| 配色与材质 | 浅色改暖瓷宣纸 `#F3EFEA`、深色改暖曜黑胶 `#1A1816`，陶土琥珀 `#D96B43 / #EE8A5B` 作主视觉焦点、朱砂红作收藏红心；凸起面加微斜面渐变 + 1px 方向性受光高光边，光晕改**二次衰减叠加**消除脏边 |
+| 标志性声学视觉 | 新增 `AcousticVisuals`：旋转黑胶微盘 `AcousticDisc`（暂停停留在当前角度不跳回）、律动声波柱 `AudioWaveBars`、克制氛围呼吸暖光 `AmbientBreathGlow`、无损/格式/LRC 微徽章 `MicroBadge` |
+| 播放页重构 | 顶栏声波+音频格式胶囊；有歌词时呈现「上一句 / 当前句+译文 / 下一句」滚动过渡舞台，无歌词时居中展示大尺寸旋转声学黑胶盘；主播放钮升级为带暖色弥散投影的 `NeuAccentIconButton`，播放/暂停缩放渐变切换 |
+| 迷你播放条 | 左侧旋转迷你黑胶盘、副标题优先实时滚动当前歌词（无歌词显示格式与状态）、底边嵌暖琥珀实时进度丝带 |
+| 歌曲行与列表 | 彻底去掉满屏「未知艺术家」，改为音频格式徽章（FLAC/WAV 等无损高亮）+ 子目录名 + `LRC` 徽章；当前播放行左侧琥珀指示条 + 律动声波；播放列表与收藏页顶部新增「播放全部 / 随机聆听」快捷操作条 |
+| 首页与设置页 | 首页品牌头「轻响 ·」+ 曲库汇总、朱砂暖光「我的收藏」焦点卡、目录卡片增加配词数统计；设置页分区加图标微徽章、开关与分段器改弹性滑动动画 |
+| 动效与转场 | 按钮/卡片弹簧按压缩放、收藏红心弹性心跳、滑杆拖动放大光晕、NavHost 页面滑动淡入与播放页自底升起转场、全屏歌词上下边缘柔和渐隐遮罩 |
+
+> 验证状态：当前环境无 Android SDK，未在本机执行 Gradle 编译与真机验证；推送 tag 后由 GitHub Actions 自动编译发布。
 
 ### v1.9.0 · 新图标（柔光拟态 / 触感极简）
 
@@ -392,7 +408,7 @@ export ANDROID_HOME=/path/to/android-sdk
 装到手机：CI 产出的签名包最省事（见 GitHub Releases），下载后
 
 ```bash
-adb install -r LightMusic-v1.9.0.apk
+adb install -r LightMusic-v2.0.0.apk
 ```
 
 也可以直接把 APK 传到手机上点击安装（需要允许"安装未知来源应用"）。
@@ -417,15 +433,15 @@ adb install -r LightMusic-v1.9.0.apk
 执行 `./gradlew assembleRelease`。产物有两个去处：
 
 - **GitHub Release**（仅 tag 构建）：自动创建/更新对应 tag 的 Release，
-  并把 APK 作为附件挂上去，文件名形如 `LightMusic-v1.9.0.apk`
+  并把 APK 作为附件挂上去，文件名形如 `LightMusic-v2.0.0.apk`
   （**附件名必须纯 ASCII**：GitHub 会删掉 Release 资源名里的非 ASCII 字符，
-  用中文名会被削成 `-LightMusic-v1.9.0.apk` 这种带前导横线的怪名字）。
+  用中文名会被削成 `-LightMusic-v2.0.0.apk` 这种带前导横线的怪名字）。
   已存在同名 Release 时会**覆盖**附件（`gh release upload --clobber`），可安全重跑。
 - **Artifact**（tag 与手动触发都有）：名为 `lightmusic-release-apk`，保留 90 天。
 
 ```bash
-git tag v1.9.0          # 需以 v 开头，如 v1.9.0 / v1.0.1 / v2.0.0
-git push origin v1.9.0  # 推上去即触发编译
+git tag v2.0.0          # 需以 v 开头，如 v1.9.0 / v2.0.0
+git push origin v2.0.0  # 推上去即触发编译
 ```
 
 > 普通 `git push` 到 `main` **不会**触发编译（避免每次提交都跑一次构建）。
@@ -570,7 +586,7 @@ base64 -i keystore/lightmusic-release.jks | pbcopy   # 直接进剪贴板，粘�
    把它复制到 `gitlab.com/fdroid/fdroiddata` 的 `metadata/` 目录（文件名必须是
    `com.azhan.music.yml`），然后提 MR。
 3. **每次发版必须递增 `versionCode`**：F-Droid 靠 `versionCode` 判断新旧，重复的版本号不会被识别
-   （当前是 `15`）。配方里配了 `UpdateCheckData`，
+   （当前是 `16`）。配方里配了 `UpdateCheckData`，
    会自动从 `app/build.gradle.kts` 读取 `versionCode` / `versionName`。
 4. **自更新与 F-Droid 规则冲突**：F-Droid 只允许由它分发更新，自带更新器的应用会被拒。
    真要上架，需要给 F-Droid 构建关掉「更新」入口（目前没有做渠道区分，见「已知限制」）。

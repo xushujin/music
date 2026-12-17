@@ -12,13 +12,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,15 +30,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.azhan.music.MusicApp
 import com.azhan.music.ui.common.FavoriteButton
 import com.azhan.music.ui.common.MiniPlayerBar
 import com.azhan.music.ui.common.SongRow
 import com.azhan.music.ui.theme.Neu
+import com.azhan.music.ui.theme.NeuAccentButton
+import com.azhan.music.ui.theme.NeuButton
 import com.azhan.music.ui.theme.NeuIconButton
 import com.azhan.music.ui.theme.NeuShapes
 import com.azhan.music.ui.theme.neuInset
@@ -53,7 +58,6 @@ fun FavoritesScreen(
     val player = app.player
     val playlists by app.library.playlists.collectAsStateWithLifecycle()
     val favorites by app.library.favorites.collectAsStateWithLifecycle()
-    // 收藏集合或曲库变化时重算（曲库变了，被移除的歌要自动消失）
     val songs = remember(playlists, favorites) { app.library.favoriteSongs() }
 
     Scaffold(containerColor = Neu.Background) { padding ->
@@ -63,12 +67,11 @@ fun FavoritesScreen(
                 .background(Neu.Background)
                 .padding(padding),
         ) {
-            // 顶部
+            // 顶部栏
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 NeuIconButton(
@@ -78,16 +81,16 @@ fun FavoritesScreen(
                     size = 44.dp,
                     iconSize = 20.dp,
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "收藏",
+                        text = "我的收藏",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = Neu.TextPrimary,
                     )
                     Text(
-                        text = "${songs.size} 首",
+                        text = "${songs.size} 首心动曲目",
                         style = MaterialTheme.typography.bodySmall,
                         color = Neu.TextSecondary,
                     )
@@ -102,21 +105,21 @@ fun FavoritesScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
-                        modifier = Modifier.padding(32.dp),
+                        modifier = Modifier.padding(36.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(96.dp)
-                                .background(Neu.Background, NeuShapes.pill)
-                                .neuInset(NeuShapes.pill, stroke = 4.dp),
+                                .background(Neu.SurfaceInset, NeuShapes.pill)
+                                .neuInset(NeuShapes.pill, stroke = 3.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.FavoriteBorder,
                                 contentDescription = null,
                                 modifier = Modifier.size(40.dp),
-                                tint = Neu.TextSecondary,
+                                tint = Neu.Heart.copy(alpha = 0.72f),
                             )
                         }
                         Spacer(Modifier.height(22.dp))
@@ -128,17 +131,68 @@ fun FavoritesScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "在播放页或歌曲列表里点一下红心，歌就会出现在这里。",
+                            text = "在播放页或歌曲列表里点一下红心，\n喜欢的旋律就会安静地留在这一页。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Neu.TextSecondary,
                             textAlign = TextAlign.Center,
+                            lineHeight = 22.sp,
                         )
                     }
                 }
             } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    NeuAccentButton(
+                        onClick = {
+                            player.play(songs, 0)
+                            onOpenPlayer()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "播放收藏",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    NeuButton(
+                        onClick = {
+                            player.play(songs.shuffled(), 0)
+                            onOpenPlayer()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.Shuffle,
+                            contentDescription = null,
+                            tint = Neu.Accent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "随机聆听",
+                            color = Neu.TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
@@ -149,7 +203,6 @@ fun FavoritesScreen(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && player.isPlaying,
                             onClick = {
-                                // 用收藏列表本身作为播放队列
                                 player.play(songs, index)
                                 onOpenPlayer()
                             },
