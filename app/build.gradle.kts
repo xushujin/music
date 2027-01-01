@@ -14,8 +14,13 @@ android {
         applicationId = "com.azhan.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "2.1.1"
+        versionCode = 19
+        versionName = "2.1.2"
+
+        // FFmpeg 原生库只保留真机主流的 arm64-v8a，避免把 x86_64 模拟器库也塞进正式包
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     // 签名来源（按优先级）：
@@ -75,6 +80,10 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // 原生库压缩进 APK（安装时解压），减小 Release 安装包体积
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 
@@ -105,8 +114,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.serialization.json)
-    // APE / WMA / DSD 等 ExoPlayer 原生不支持的格式，用内置 FFmpeg 解码并转成 FLAC 缓存播放
-    implementation(libs.ffmpeg.kit.audio)
+    // APE / WMA / DSD 等 ExoPlayer 原生不支持的格式，用内置 FFmpeg 解码并转成 FLAC 缓存播放。
+    // 用 min 包（只依赖 FFmpeg 内置解码器）+ 只打包 arm64-v8a，控制安装包体积。
+    implementation(libs.ffmpeg.kit.min)
     // FFmpegKit 的异常封装运行时依赖（R8 release 构建需要）
     implementation(libs.smart.exception.java)
 

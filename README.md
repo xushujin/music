@@ -556,8 +556,9 @@ base64 -i keystore/lightmusic-release.jks | pbcopy   # 直接进剪贴板，粘�
   （记录在 `removed_songs` 里，清应用数据会一起清掉）
 - 应用内更新走 GitHub API：`api.github.com` 在部分网络环境下不可达，会提示「连不上 GitHub」，
   这时可以手动到 Releases 页下载
-- **APE / WMA / DSD 等格式需要 FFmpeg 转码**：内置 FFmpegKit 音频包只提供 `arm64-v8a` 与 `x86_64`
-  原生库（32 位设备无法安装）；首次播放这类格式需要等待转码，转码缓存位于应用私有缓存目录
+- **APE / WMA / DSD 等格式需要 FFmpeg 转码**：内置 `ffmpeg-kit-min` 只保留 **`arm64-v8a`**
+  原生库并压缩打包以控制安装包体积（x86_64 模拟器 / 32 位设备无法安装）；首次播放这类格式需要等待转码，
+  转码缓存位于应用私有缓存目录
 - **加密列表不支持重新扫描 / 移除**：需先「解除加密」；加密文件是真实替换原文件，
   **忘记密码无法找回**（应用不保存密码，也没有后门）
 - FFmpegKit 以 LGPL-3.0 许可引入，与项目自身的 Apache-2.0 许可不同，分发 APK 时请留意 LGPL 合规要求
