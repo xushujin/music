@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.azhan.music.data.Song
 import com.azhan.music.ui.theme.Neu
 import com.azhan.music.ui.theme.NeuShapes
@@ -163,6 +167,39 @@ fun SongRow(
                 if (song.lrcUri != null) {
                     if (format.isNotEmpty()) Spacer(Modifier.width(5.dp))
                     MicroBadge(text = "LRC", highlighted = true)
+                }
+                if (song.encrypted || song.lrcEncrypted) {
+                    Spacer(Modifier.width(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .background(
+                                Neu.Accent.copy(alpha = if (Neu.palette.isDark) 0.18f else 0.12f),
+                                RoundedCornerShape(6.dp),
+                            )
+                            .border(
+                                width = 0.75.dp,
+                                color = Neu.Accent.copy(alpha = 0.32f),
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "已加密",
+                            tint = Neu.Accent,
+                            modifier = Modifier.size(10.dp),
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "已加密",
+                            color = Neu.Accent,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 if (!secondaryText.isNullOrBlank()) {
                     Spacer(Modifier.width(7.dp))

@@ -59,7 +59,8 @@ class MusicScanner(private val context: Context) {
 
         for (child in children) {
             val name = child.name ?: continue
-            if (name.startsWith(".")) continue
+            // 跳过隐藏文件与轻响的密文文件，避免加密后重扫把 .lenc 当成新歌扫进来
+            if (name.startsWith(".") || name.endsWith(".lenc", ignoreCase = true)) continue
             if (child.isDirectory) {
                 walk(child, if (path.isEmpty()) name else "$path/$name", depth + 1, out, onDir)
                 if (out.size >= MAX_FILES) return

@@ -436,7 +436,7 @@ fun PlaylistScreen(
                 NeuIconButton(
                     icon = Icons.Filled.Delete,
                     onClick = {
-                        if (playlist.encrypted) {
+                        if (playlist.encrypted || playlist.songs.any { it.encrypted || it.lrcEncrypted }) {
                             scope.launch {
                                 snackbarHostState.showSnackbar("目录里还有加密歌曲，请先解密再移除")
                             }
