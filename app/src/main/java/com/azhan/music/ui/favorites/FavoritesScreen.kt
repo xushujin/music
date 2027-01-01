@@ -207,7 +207,7 @@ fun FavoritesScreen(
                                 onOpenPlayer()
                             },
                             trailing = {
-                                FavoriteButton(isFavorite = true) {
+                                FavoriteButton(isFavorite = true, songTitle = song.title) {
                                     scope.launch { app.library.toggleFavorite(song.id) }
                                 }
                             },

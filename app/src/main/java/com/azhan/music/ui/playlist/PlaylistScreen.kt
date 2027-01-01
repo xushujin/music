@@ -531,7 +531,10 @@ fun PlaylistScreen(
                                         tint = Neu.TextSecondary,
                                     )
                                     Spacer(Modifier.width(4.dp))
-                                    FavoriteButton(isFavorite = song.id in favorites) {
+                                    FavoriteButton(
+                                        isFavorite = song.id in favorites,
+                                        songTitle = song.title,
+                                    ) {
                                         scope.launch { app.library.toggleFavorite(song.id) }
                                     }
                                 }

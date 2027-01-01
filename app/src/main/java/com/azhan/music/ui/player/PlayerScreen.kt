@@ -241,6 +241,7 @@ fun PlayerScreen(
                     FavoriteButton(
                         isFavorite = song.id in favorites,
                         size = 44.dp,
+                        songTitle = song.title,
                     ) {
                         scope.launch { app.library.toggleFavorite(song.id) }
                     }

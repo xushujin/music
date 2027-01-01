@@ -143,7 +143,10 @@ fun SearchScreen(
                                 },
                                 subtitle = hit.playlistName,
                                 trailing = {
-                                    FavoriteButton(isFavorite = hit.song.id in favorites) {
+                                    FavoriteButton(
+                                        isFavorite = hit.song.id in favorites,
+                                        songTitle = hit.song.title,
+                                    ) {
                                         scope.launch { app.library.toggleFavorite(hit.song.id) }
                                     }
                                 },

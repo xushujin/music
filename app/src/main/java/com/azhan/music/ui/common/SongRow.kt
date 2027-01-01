@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -200,12 +202,14 @@ fun SongRow(
 fun FavoriteButton(
     isFavorite: Boolean,
     size: Dp = 38.dp,
+    songTitle: String? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var pulse by remember { mutableStateOf(false) }
     var lastFavorite by remember { mutableStateOf(isFavorite) }
+    var confirmUnfavorite by remember { mutableStateOf(false) }
 
     LaunchedEffect(isFavorite) {
         if (!lastFavorite && isFavorite) {
@@ -253,7 +257,10 @@ fun FavoriteButton(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    // 收藏直接生效，取消收藏需要二次确认，避免误触
+                    if (isFavorite) confirmUnfavorite = true else onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -267,6 +274,41 @@ fun FavoriteButton(
                     scaleX = iconScale
                     scaleY = iconScale
                 },
+        )
+    }
+
+    if (confirmUnfavorite) {
+        AlertDialog(
+            onDismissRequest = { confirmUnfavorite = false },
+            shape = NeuShapes.card,
+            containerColor = Neu.SurfaceElevated,
+            titleContentColor = Neu.TextPrimary,
+            textContentColor = Neu.TextSecondary,
+            title = { Text("取消收藏？", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = if (songTitle.isNullOrBlank()) {
+                        "确定把这首歌从收藏中移除吗？音频文件本身不会被删除。"
+                    } else {
+                        "确定把「$songTitle」从收藏中移除吗？音频文件本身不会被删除。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmUnfavorite = false
+                        onClick()
+                    },
+                ) {
+                    Text("取消收藏", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnfavorite = false }) {
+                    Text("保留", color = Neu.TextSecondary)
+                }
+            },
         )
     }
 }
