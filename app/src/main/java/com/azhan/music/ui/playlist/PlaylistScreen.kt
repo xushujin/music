@@ -423,6 +423,7 @@ fun PlaylistScreen(
                                     is AddResult.Rescanned -> "已更新，共 ${result.count} 首"
                                     is AddResult.Failed -> "失败：${result.message}"
                                     is AddResult.Added -> "已更新，共 ${result.count} 首"
+                                    is AddResult.Encrypted -> "检测到加密目录，请先解除加密再重扫"
                                 }
                             )
                         }

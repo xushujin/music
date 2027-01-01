@@ -134,7 +134,13 @@ fun HomeScreen(
                 }
             }
             scope.launch {
-                snackbarHostState.showSnackbar(app.library.addDirectory(uri).toMessage())
+                val result = app.library.addDirectory(uri)
+                if (result is AddResult.Encrypted) {
+                    // 卸载重装前的加密目录：弹窗输原列表锁定密码恢复
+                    cryptoUi.open(CryptoRequest.Restore(result.treeUri, result.name, openAfter = true))
+                } else {
+                    snackbarHostState.showSnackbar(result.toMessage())
+                }
             }
         }
     }
@@ -333,6 +339,7 @@ fun HomeScreen(
 private fun AddResult.toMessage(): String = when (this) {
     is AddResult.Added -> "已添加「$name」，共 $count 首"
     is AddResult.Rescanned -> "已更新「$name」，共 $count 首"
+    is AddResult.Encrypted -> "检测到加密目录「$name」，请输入列表锁定密码恢复"
     is AddResult.Failed -> "失败：$message"
 }
 

@@ -20,7 +20,7 @@ import javax.crypto.spec.SecretKeySpec
  *
  * 设计：
  * - 每个加密列表生成一把随机 256-bit 文件密钥 fileKey（AES-CTR 加密文件，AES-GCM 加密歌曲清单）；
- * - 用户密码通过 PBKDF2-HMAC-SHA256 派生 KEK，只用来包裹 fileKey；
+ * - 用户密码经 PBKDF2-HMAC-SHA256 派生 KEK，只用来包裹 fileKey；
  *   这样以后改密码只需重新包裹，不用重写已加密的大文件；
  * - 音频文件格式：magic(8 字节 "LQMENC01") + 随机 IV(16 字节) + AES-256-CTR 密文。
  * - 歌词文件、歌曲清单用 AES-256-GCM 认证加密（12 字节随机 IV + 密文+tag）。

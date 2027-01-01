@@ -50,6 +50,8 @@ sealed interface CryptoRequest {
     data class DecryptSong(val song: Song, val playlist: Playlist) : CryptoRequest
     /** 播放加密单曲前按需解锁目录密钥；onUnlocked 在解锁成功后回调（用于重试播放）。 */
     data class UnlockSongs(val playlist: Playlist, val onUnlocked: () -> Unit = {}) : CryptoRequest
+    /** 卸载重装后添加到一个加密目录：凭原列表锁定密码恢复清单与密文。 */
+    data class Restore(val treeUri: String, val name: String, val openAfter: Boolean = false) : CryptoRequest
 }
 
 /** 首页 / 播放列表页共用的加密弹窗状态。 */
@@ -198,6 +200,26 @@ fun CryptoCoordinator(
                             else -> null
                         }
 
+                        is CryptoRequest.Restore -> when (val result = app.library.restoreEncryptedDirectory(request.treeUri, password)) {
+                            is CryptoResult.Restored -> {
+                                ui.request = null
+                                if (request.openAfter) onOpenPlaylist(request.treeUri)
+                                when {
+                                    result.missing > 0 ->
+                                        "已恢复「${result.name}」，共 ${result.count} 首（${result.missing} 首密文缺失）"
+                                    result.encryptedCount > 0 ->
+                                        "已恢复「${result.name}」，共 ${result.count} 首（其中 ${result.encryptedCount} 首已加密）"
+                                    else ->
+                                        "已恢复「${result.name}」，共 ${result.count} 首"
+                                }
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
+
                         is CryptoRequest.Encrypt, is CryptoRequest.EncryptSong -> null
                     }
                     ui.busy = false
@@ -317,6 +339,7 @@ private fun PasswordDialog(
         is CryptoRequest.EncryptSong -> "加密「${request.song.title}」"
         is CryptoRequest.DecryptSong -> "解密「${request.song.title}」"
         is CryptoRequest.UnlockSongs -> "输入列表锁定密码"
+        is CryptoRequest.Restore -> "恢复加密目录「${request.name}」"
     }
     val desc = when (request) {
         is CryptoRequest.SetLock ->
@@ -339,6 +362,9 @@ private fun PasswordDialog(
             "将把这首歌（及同名歌词）还原成原来的明文文件。\n\n请输入列表锁定密码。"
         is CryptoRequest.UnlockSongs ->
             "会话重启后需要重新输入列表锁定密码，才能继续解密播放或加密文件。"
+        is CryptoRequest.Restore ->
+            "检测到这个目录是之前加密过的（目录根下带有隐藏的恢复信息）。\n\n" +
+                "输入当时的列表锁定密码，即可找回歌曲清单并继续播放或解除加密；没有密码无法恢复。"
     }
 
     AlertDialog(
@@ -409,6 +435,7 @@ private fun PasswordDialog(
                         busy -> "处理中…"
                         request is CryptoRequest.SetLock -> "设置密码"
                         request is CryptoRequest.ClearLock -> "清除密码"
+                        request is CryptoRequest.Restore -> "恢复"
                         isDecryptAction -> "解除加密"
                         else -> "解锁"
                     },

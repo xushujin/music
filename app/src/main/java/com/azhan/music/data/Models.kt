@@ -30,6 +30,10 @@ data class Song(
     val lrcUri: String? = null,
     val encrypted: Boolean = false,
     val lrcEncrypted: Boolean = false,
+    /** 加密后密文文件的显示名（隐藏随机名）；用于卸载重装后按相对路径定位密文 */
+    val encFileName: String? = null,
+    /** 加密歌词的密文文件名 */
+    val encLrcFileName: String? = null,
 ) {
     val baseName: String get() = fileName.substringBeforeLast('.')
     val displayArtist: String get() = artist?.takeIf { it.isNotBlank() } ?: "未知艺术家"
@@ -44,6 +48,23 @@ data class PlaylistLock(
     val salt: String,
     val wrappedKey: String,
     val iterations: Int = 120_000,
+)
+
+/**
+ * 写在加密目录根下的恢复元数据（隐藏文件 `.lqenc.meta`）。
+ *
+ * 只包含公开的盐 / 迭代次数、被密码包裹的 fileKey，以及用 fileKey 密封的歌曲清单；
+ * 没有密码既解不出 fileKey，也看不到歌名，更无法还原文件。
+ * 作用：卸载应用后重装，仍可用原密码把加密目录重新导入并解密。
+ */
+@Serializable
+data class RecoveryMeta(
+    val version: Int = 1,
+    val name: String = "",
+    val lock: PlaylistLock,
+    val sealedSongs: String,
+    /** 这个目录当时是「整列表加密」还是只加密了部分单曲 */
+    val encryptedPlaylist: Boolean = false,
 )
 
 /**

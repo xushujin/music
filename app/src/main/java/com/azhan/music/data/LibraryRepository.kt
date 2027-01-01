@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.io.FileNotFoundException
 import java.text.Collator
 import java.util.Base64
@@ -24,6 +25,8 @@ import javax.crypto.spec.SecretKeySpec
 sealed interface AddResult {
     data class Added(val name: String, val count: Int) : AddResult
     data class Rescanned(val name: String, val count: Int) : AddResult
+    /** 目录里带有加密恢复信息（卸载重装前加密过），需要先输密码恢复。 */
+    data class Encrypted(val name: String, val treeUri: String) : AddResult
     data class Failed(val message: String) : AddResult
 }
 
@@ -61,6 +64,13 @@ sealed interface CryptoResult {
     data class Decrypted(val count: Int, val failed: List<String>) : CryptoResult
     /** 会话里还没有目录密钥（如重启后），需先输入列表密码解锁，再自动继续原加密操作。 */
     data class NeedUnlock(val playlistId: String) : CryptoResult
+    /** 卸载重装后凭密码恢复了加密目录。 */
+    data class Restored(
+        val name: String,
+        val count: Int,
+        val encryptedCount: Int,
+        val missing: Int,
+    ) : CryptoResult
     data class Failed(val message: String) : CryptoResult
 }
 
@@ -166,8 +176,14 @@ class LibraryRepository(
         val id = treeUri.toString()
         if (_playlists.value.any { it.id == id }) return rescan(id)
 
-        val name = DocumentFile.fromTreeUri(context, treeUri)?.name?.takeIf { it.isNotBlank() }
-            ?: "未命名目录"
+        val root = DocumentFile.fromTreeUri(context, treeUri)
+        val name = root?.name?.takeIf { it.isNotBlank() } ?: "未命名目录"
+        // 目录根下有可解析的恢复信息：说明是卸载重装前加密过的目录，不能当普通目录扫（密文会被跳过），
+        // 交给 UI 弹窗输密码恢复；恢复信息损坏则忽略，按普通目录走
+        val hasRecoveryMeta = root != null &&
+            runCatching { readRecoveryMeta(root) != null }.getOrDefault(false)
+        if (hasRecoveryMeta) return AddResult.Encrypted(name, id)
+
         return try {
             val songs = scanTree(id, treeUri, name)
             val now = System.currentTimeMillis()
@@ -206,6 +222,7 @@ class LibraryRepository(
             val sorted = merged.sortedWith(Comparator { a, b -> collator.compare(a.title, b.title) })
             val updated = playlist.copy(songs = sorted, updatedAt = System.currentTimeMillis())
             persist(_playlists.value.map { if (it.id == playlistId) updated else it })
+            withContext(Dispatchers.IO) { writeRecoveryMeta(updated) }
             AddResult.Rescanned(playlist.name, sorted.size)
         } catch (c: CancellationException) {
             throw c
@@ -227,6 +244,7 @@ class LibraryRepository(
         if (playlist.encrypted || playlist.songs.any { it.encrypted || it.lrcEncrypted }) return false
         EncryptionSession.unregister(playlistId)
         persist(_playlists.value.filterNot { it.id == playlistId })
+        withContext(Dispatchers.IO) { deleteRecoveryMeta(playlistId) }
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
                 Uri.parse(playlistId),
@@ -281,6 +299,7 @@ class LibraryRepository(
         EncryptionSession.unregister(playlistId)
         val next = playlist.copy(lock = null, updatedAt = System.currentTimeMillis())
         persist(_playlists.value.map { if (it.id == playlistId) next else it })
+        withContext(Dispatchers.IO) { deleteRecoveryMeta(playlistId) }
         return CryptoResult.LockSet(playlist.name)
     }
 
@@ -345,6 +364,7 @@ class LibraryRepository(
                     updatedAt = System.currentTimeMillis(),
                 )
                 persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                writeRecoveryMeta(next)
                 MediaResolver(context).clearAllCache()
                 CryptoResult.Encrypted(updated.count { it.encrypted }, failed)
             } finally {
@@ -442,6 +462,7 @@ class LibraryRepository(
                         updatedAt = System.currentTimeMillis(),
                     )
                     persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                    writeRecoveryMeta(next)
                     CryptoResult.Decrypted(out.size, failed)
                 } else {
                     val next = playlist.copy(
@@ -452,6 +473,7 @@ class LibraryRepository(
                         updatedAt = System.currentTimeMillis(),
                     )
                     persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                    writeRecoveryMeta(next)
                     CryptoResult.Decrypted(out.count { !it.encrypted && !it.lrcEncrypted }, failed)
                 }
             } finally {
@@ -492,6 +514,7 @@ class LibraryRepository(
                 updatedAt = System.currentTimeMillis(),
             )
             persist(_playlists.value.map { if (it.id == playlist.id) next else it })
+            writeRecoveryMeta(next)
             MediaResolver(context).clearSecureCache()
             CryptoResult.Encrypted(1, emptyList())
         }
@@ -523,6 +546,7 @@ class LibraryRepository(
                 updatedAt = System.currentTimeMillis(),
             )
             persist(_playlists.value.map { if (it.id == playlist.id) next else it })
+            writeRecoveryMeta(next)
             MediaResolver(context).clearSecureCache()
             CryptoResult.Decrypted(1, emptyList())
         }
@@ -542,6 +566,123 @@ class LibraryRepository(
         val key = unwrapLockKey(lock, password) ?: return CryptoResult.Failed("密码错误")
         EncryptionSession.register(playlistId, key)
         return CryptoResult.Unlocked(playlist.songs.count { it.encrypted })
+    }
+
+    /**
+     * 卸载重装后恢复一个加密目录：目录根下有 [RECOVERY_META_NAME] 时，
+     * 凭原列表锁定密码解开 fileKey，再解开密封的歌曲清单，按清单里的相对路径找回每个隐藏密文文件，
+     * 重建播放列表（恢复后即为已解锁状态，可立即播放 / 解密）。
+     */
+    suspend fun restoreEncryptedDirectory(treeUri: String, password: String): CryptoResult {
+        val uri = runCatching { Uri.parse(treeUri) }.getOrNull()
+            ?: return CryptoResult.Failed("目录地址无效")
+        if (_playlists.value.any { it.id == treeUri }) {
+            return CryptoResult.Failed("这个目录已经在曲库里了")
+        }
+        return withContext(Dispatchers.IO) {
+            ensureTreeWritable(treeUri)
+            val root = DocumentFile.fromTreeUri(context, uri)
+                ?: return@withContext CryptoResult.Failed("无法访问目录")
+            val meta = readRecoveryMeta(root)
+                ?: return@withContext CryptoResult.Failed("没有找到加密恢复信息")
+            val key = unwrapLockKey(meta.lock, password)
+                ?: return@withContext CryptoResult.Failed("密码错误")
+            val saved = PlaylistCrypto.openSongs(meta.sealedSongs, key)
+                ?: return@withContext CryptoResult.Failed("加密数据损坏，无法恢复")
+            val name = root.name?.takeIf { it.isNotBlank() }
+                ?: meta.name.ifBlank { "未命名目录" }
+
+            val recovered = ArrayList<Song>(saved.size)
+            var missing = 0
+            saved.forEach { song ->
+                if (!song.encrypted && !song.lrcEncrypted) return@forEach
+                val parent = runCatching { parentDirOf(treeUri, song.relPath) }.getOrNull()
+                val encName = song.encFileName ?: encNameFromUri(song.uri)
+                val audioDoc = if (parent != null && encName != null) {
+                    runCatching { parent.findFile(encName) }.getOrNull()
+                } else null
+                if (audioDoc == null) {
+                    missing++
+                    return@forEach
+                }
+                var item = song.copy(
+                    id = audioDoc.uri.toString(),
+                    uri = audioDoc.uri.toString(),
+                    treeUri = treeUri,
+                    encrypted = true,
+                    encFileName = audioDoc.name ?: encName,
+                )
+                if (song.lrcEncrypted) {
+                    val lrcName = song.encLrcFileName ?: song.lrcUri?.let { encNameFromUri(it) }
+                    val lrcDoc = if (parent != null && lrcName != null) {
+                        runCatching { parent.findFile(lrcName) }.getOrNull()
+                    } else null
+                    item = if (lrcDoc != null) {
+                        item.copy(
+                            lrcUri = lrcDoc.uri.toString(),
+                            lrcEncrypted = true,
+                            encLrcFileName = lrcDoc.name ?: lrcName,
+                        )
+                    } else {
+                        item.copy(lrcUri = null, lrcEncrypted = false, encLrcFileName = null)
+                    }
+                } else {
+                    // 歌词可能还以原明文留在目录里
+                    val plainLrc = parent?.let { p ->
+                        runCatching { p.findFile("${song.baseName}.lrc") }.getOrNull()
+                    }
+                    item = item.copy(
+                        lrcUri = plainLrc?.uri?.toString(),
+                        lrcEncrypted = false,
+                        encLrcFileName = null,
+                    )
+                }
+                recovered.add(item)
+            }
+
+            // 目录里可能还有没加密的明文歌，一并扫进来
+            val scanned = try {
+                scanTree(treeUri, uri, name)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                emptyList()
+            } finally {
+                _scanning.value = null
+            }
+            if (recovered.isEmpty() && scanned.isEmpty()) {
+                return@withContext CryptoResult.Failed("目录里没有找到可恢复的加密文件")
+            }
+            val collator = Collator.getInstance(Locale.CHINA)
+            val merged = (recovered + scanned)
+                .distinctBy { it.id }
+                .sortedWith(Comparator { a, b -> collator.compare(a.title, b.title) })
+
+            EncryptionSession.register(treeUri, key)
+            val wholeEncrypted = meta.encryptedPlaylist
+            val now = System.currentTimeMillis()
+            val playlist = Playlist(
+                id = treeUri,
+                name = name,
+                treeUri = treeUri,
+                addedAt = now,
+                updatedAt = now,
+                songs = merged,
+                encrypted = wholeEncrypted,
+                lock = meta.lock,
+                encryptedSongs = if (wholeEncrypted) PlaylistCrypto.sealSongs(merged, key) else null,
+                encryptedCount = if (wholeEncrypted) merged.size else 0,
+                encryptedLrcCount = if (wholeEncrypted) merged.count { it.lrcEncrypted } else 0,
+            )
+            persist(_playlists.value + playlist)
+            writeRecoveryMeta(playlist)
+            CryptoResult.Restored(
+                name = name,
+                count = merged.size,
+                encryptedCount = merged.count { it.encrypted || it.lrcEncrypted },
+                missing = missing,
+            )
+        }
     }
 
     private fun unwrapLockKey(lock: PlaylistLock, password: String): SecretKeySpec? = runCatching {
@@ -580,6 +721,66 @@ class LibraryRepository(
     private fun deleteDoc(uri: String): Boolean =
         runCatching { DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete() == true }
             .getOrDefault(false)
+
+    /** 从旧 document uri 里解析出文件名（用于没有 encFileName 字段的旧加密条目）。 */
+    private fun encNameFromUri(uri: String): String? = runCatching {
+        Uri.decode(Uri.parse(uri).lastPathSegment.orEmpty())
+            .substringAfterLast('/')
+            .takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun readRecoveryMeta(root: DocumentFile): RecoveryMeta? = runCatching {
+        val file = root.findFile(RECOVERY_META_NAME) ?: return null
+        val text = context.contentResolver.openInputStream(file.uri)
+            ?.use { String(it.readBytes(), Charsets.UTF_8) } ?: return null
+        recoveryJson.decodeFromString(RecoveryMeta.serializer(), text)
+    }.getOrNull()
+
+    /**
+     * 把当前锁定信息与密封清单写到目录根的隐藏恢复文件里（供卸载重装后恢复）。
+     * - 锁定中的整列表加密在内存里没有曲目，无法重封：保持磁盘上的旧恢复信息不动；
+     * - 没有密码锁 / 已无密文：删除恢复文件；
+     * - 会话里没有密钥（如重启后尚未解锁）：保持原样，不覆盖。
+     */
+    private fun writeRecoveryMeta(playlist: Playlist) {
+        val lock = playlist.lock
+        val hasEncrypted = playlist.songs.any { it.encrypted || it.lrcEncrypted }
+        if (playlist.encrypted && playlist.songs.isEmpty()) return
+        if (lock == null || playlist.songs.isEmpty() || !hasEncrypted) {
+            deleteRecoveryMeta(playlist.id)
+            return
+        }
+        val key = EncryptionSession.key(playlist.id) ?: return
+        runCatching {
+            val root = DocumentFile.fromTreeUri(context, Uri.parse(playlist.id)) ?: return
+            val meta = RecoveryMeta(
+                name = playlist.name,
+                lock = lock,
+                sealedSongs = PlaylistCrypto.sealSongs(playlist.songs, key),
+                encryptedPlaylist = playlist.encrypted,
+            )
+            val bytes = recoveryJson.encodeToString(RecoveryMeta.serializer(), meta)
+                .toByteArray(Charsets.UTF_8)
+            val file = root.findFile(RECOVERY_META_NAME)
+                ?: root.createFile("application/octet-stream", RECOVERY_META_NAME)
+                ?: return
+            context.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(bytes) }
+        }
+    }
+
+    private fun deleteRecoveryMeta(playlistId: String) {
+        runCatching {
+            val root = DocumentFile.fromTreeUri(context, Uri.parse(playlistId)) ?: return
+            root.findFile(RECOVERY_META_NAME)?.delete()
+        }
+    }
+
+    /** 歌曲清单变了之后同步目录根下的恢复信息（只对设了锁定密码的目录有意义）。 */
+    private fun syncRecoveryAfterListChange(playlistId: String) {
+        val owner = playlist(playlistId) ?: return
+        if (owner.lock == null) return
+        if (owner.songs.isEmpty()) deleteRecoveryMeta(owner.id) else writeRecoveryMeta(owner)
+    }
 
     private fun encryptSongFiles(song: Song, key: SecretKeySpec): Song {
         if (song.encrypted && !song.lrcEncrypted) return song
@@ -630,6 +831,8 @@ class LibraryRepository(
                 encrypted = true,
                 lrcUri = encryptedLrcUri,
                 lrcEncrypted = lrcEncrypted,
+                encFileName = newAudio.name,
+                encLrcFileName = if (lrcEncrypted) newLrc?.name ?: song.encLrcFileName else null,
             )
         } catch (t: Throwable) {
             runCatching { newAudio?.delete() }
@@ -661,6 +864,7 @@ class LibraryRepository(
                     uri = doc.uri.toString(),
                     fileName = actualName,
                     encrypted = false,
+                    encFileName = null,
                 )
             } catch (t: Throwable) {
                 runCatching { doc.delete() }
@@ -686,6 +890,7 @@ class LibraryRepository(
                     result = result.copy(
                         lrcUri = lrcDoc.uri.toString(),
                         lrcEncrypted = false,
+                        encLrcFileName = null,
                     )
                 } catch (_: Throwable) {
                     runCatching { lrcDoc.delete() }
@@ -758,6 +963,7 @@ class LibraryRepository(
         }
 
         removeSongFromLibrary(song)
+        syncRecoveryAfterListChange(song.treeUri)
         DeleteResult.Deleted(song.title)
     }
 
@@ -773,6 +979,7 @@ class LibraryRepository(
         _removed.value = nextRemoved
         store.saveRemovedSongs(nextRemoved)
         dropSongFromLists(song)
+        syncRecoveryAfterListChange(song.treeUri)
         song
     }
 
@@ -802,6 +1009,7 @@ class LibraryRepository(
             }
         }
         persist(next)
+        syncRecoveryAfterListChange(song.treeUri)
     }
 
     /** 从播放列表里摘掉这首歌并落盘（不碰文件，也不碰收藏）。 */
@@ -947,5 +1155,11 @@ class LibraryRepository(
 
     companion object {
         private const val LOCK_ITERATIONS = 120_000
+        /** 隐藏在加密目录根下的恢复元数据文件名（不含明文歌名，无密码不可读）。 */
+        private const val RECOVERY_META_NAME = ".lqenc.meta"
+        private val recoveryJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }
