@@ -1078,6 +1078,7 @@ class LibraryRepository(
             when (val result = rescan(playlist.id)) {
                 is AddResult.Rescanned -> songs += result.count
                 is AddResult.Added -> songs += result.count
+                is AddResult.Encrypted -> Unit
                 is AddResult.Failed -> failed++
             }
         }

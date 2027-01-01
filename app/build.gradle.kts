@@ -14,8 +14,8 @@ android {
         applicationId = "com.azhan.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 23
-        versionName = "2.4.0"
+        versionCode = 24
+        versionName = "2.4.1"
 
         // FFmpeg 原生库只保留真机主流的 arm64-v8a，避免把 x86_64 模拟器库也塞进正式包
         ndk {
