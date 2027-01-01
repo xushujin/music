@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.documentfile.provider.DocumentFile
 import com.azhan.music.data.Song
+import com.azhan.music.security.EncryptionSession
+import com.azhan.music.security.PlaylistCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,7 +27,7 @@ class LyricsRepository(private val context: Context) {
         cache.get(song.id)?.let { return@withContext it }
 
         val uri = song.lrcUri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: findLrc(song)
-        val parsed = uri?.let { readAndParse(it) } ?: Lyrics.EMPTY
+        val parsed = uri?.let { readAndParse(it, song) } ?: Lyrics.EMPTY
         cache.put(song.id, parsed)
         parsed
     }
@@ -34,10 +36,17 @@ class LyricsRepository(private val context: Context) {
         cache.remove(songId)
     }
 
-    private fun readAndParse(uri: Uri): Lyrics = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            LrcParser.parse(TextDecoder.decode(input.readBytes()))
-        } ?: Lyrics.EMPTY
+    private fun readAndParse(uri: Uri, song: Song): Lyrics = runCatching {
+        val bytes = if (song.lrcEncrypted) {
+            val key = EncryptionSession.key(song.treeUri) ?: return@runCatching Lyrics.EMPTY
+            val encrypted = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@runCatching Lyrics.EMPTY
+            PlaylistCrypto.decryptBytes(encrypted, key) ?: return@runCatching Lyrics.EMPTY
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@runCatching Lyrics.EMPTY
+        }
+        LrcParser.parse(TextDecoder.decode(bytes))
     }.getOrDefault(Lyrics.EMPTY)
 
     private fun findLrc(song: Song): Uri? {

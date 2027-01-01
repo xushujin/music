@@ -87,8 +87,16 @@ class MusicScanner(private val context: Context) {
 
     companion object {
         val AUDIO_EXT = setOf(
-            "mp3", "m4a", "mp4a", "aac", "flac", "wav", "wave", "ogg", "oga",
-            "opus", "wma", "ape", "aif", "aiff", "mka", "amr", "3gp", "dsf", "dff",
+            // 常见有损 / 无损
+            "mp3", "mp2", "mpa", "m4a", "m4b", "m4p", "mp4a", "aac", "adts",
+            "flac", "wav", "wave", "w64", "aif", "aifc", "aiff", "caf", "au", "snd",
+            // 流媒体 / 开源格式
+            "ogg", "oga", "opus", "mka", "webm",
+            // 老牌无损 / 高清音频（由内置 FFmpeg 转码播放）
+            "ape", "wv", "wma", "dsf", "dff", "dts", "ac3", "eac3",
+            "mpc", "mpp", "mp+", "tak", "ofr", "shn", "tta",
+            // 移动端常见
+            "amr", "3gp", "3g2", "m4r", "ra", "rm",
         )
 
         private const val MAX_DEPTH = 8

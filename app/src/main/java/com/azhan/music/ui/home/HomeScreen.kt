@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -80,8 +82,12 @@ import com.azhan.music.MusicApp
 import com.azhan.music.data.AddResult
 import com.azhan.music.data.Playlist
 import com.azhan.music.data.ScanState
+import com.azhan.music.data.isLocked
 import com.azhan.music.ui.common.AcousticDisc
+import com.azhan.music.ui.common.CryptoCoordinator
+import com.azhan.music.ui.common.CryptoRequest
 import com.azhan.music.ui.common.MiniPlayerBar
+import com.azhan.music.ui.common.rememberCryptoUiState
 import com.azhan.music.ui.theme.Neu
 import com.azhan.music.ui.theme.NeuAccentButton
 import com.azhan.music.ui.theme.NeuBox
@@ -109,6 +115,7 @@ fun HomeScreen(
     val favoriteCount = remember(playlists, favorites) { app.library.favoriteSongs().size }
     val totalSongs = remember(playlists) { playlists.sumOf { it.songs.size } }
     val snackbarHostState = remember { SnackbarHostState() }
+    val cryptoUi = rememberCryptoUiState()
 
     val directoryPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -260,7 +267,13 @@ fun HomeScreen(
                         items(playlists, key = { it.id }) { playlist ->
                             PlaylistCard(
                                 playlist = playlist,
-                                onClick = { onOpenPlaylist(playlist.id) },
+                                onClick = {
+                                    if (playlist.isLocked) {
+                                        cryptoUi.open(CryptoRequest.Unlock(playlist, openAfter = true))
+                                    } else {
+                                        onOpenPlaylist(playlist.id)
+                                    }
+                                },
                                 onRescan = {
                                     scope.launch {
                                         snackbarHostState.showSnackbar(
@@ -268,10 +281,28 @@ fun HomeScreen(
                                         )
                                     }
                                 },
+                                onEncrypt = { cryptoUi.open(CryptoRequest.Encrypt(playlist)) },
+                                onUnlock = {
+                                    cryptoUi.open(CryptoRequest.Unlock(playlist, openAfter = true))
+                                },
+                                onLock = {
+                                    scope.launch {
+                                        val ids = playlist.songs.map { it.id }.toSet()
+                                        app.player.removeSongsFromQueue(ids)
+                                        app.library.lockPlaylist(playlist.id)
+                                        snackbarHostState.showSnackbar("已锁定「${playlist.name}」")
+                                    }
+                                },
+                                onDecrypt = { cryptoUi.open(CryptoRequest.Decrypt(playlist)) },
                                 onRemove = {
                                     scope.launch {
-                                        app.library.remove(playlist.id)
-                                        snackbarHostState.showSnackbar("已移除「${playlist.name}」")
+                                        val removed = app.library.remove(playlist.id)
+                                        val msg = if (removed) {
+                                            "已移除「${playlist.name}」"
+                                        } else {
+                                            "已加密的目录请先解除加密再移除"
+                                        }
+                                        snackbarHostState.showSnackbar(msg)
                                     }
                                 },
                             )
@@ -288,6 +319,13 @@ fun HomeScreen(
             MiniPlayerBar(app = app, onClick = onOpenPlayer)
         }
     }
+
+    CryptoCoordinator(
+        app = app,
+        ui = cryptoUi,
+        snackbarHostState = snackbarHostState,
+        onOpenPlaylist = onOpenPlaylist,
+    )
 }
 
 private fun AddResult.toMessage(): String = when (this) {
@@ -404,6 +442,10 @@ private fun PlaylistCard(
     playlist: Playlist,
     onClick: () -> Unit,
     onRescan: () -> Unit,
+    onEncrypt: () -> Unit,
+    onUnlock: () -> Unit,
+    onLock: () -> Unit,
+    onDecrypt: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -415,6 +457,7 @@ private fun PlaylistCard(
         label = "playlistCardScale",
     )
     val lyricCount = remember(playlist.songs) { playlist.songs.count { it.lrcUri != null } }
+    val locked = playlist.isLocked
 
     NeuBox(
         modifier = Modifier
@@ -446,8 +489,12 @@ private fun PlaylistCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Folder,
-                    contentDescription = null,
+                    imageVector = if (playlist.encrypted) {
+                        if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen
+                    } else {
+                        Icons.Filled.Folder
+                    },
+                    contentDescription = if (playlist.encrypted) "已加密" else null,
                     tint = Neu.Accent,
                     modifier = Modifier.size(24.dp),
                 )
@@ -466,10 +513,15 @@ private fun PlaylistCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = if (lyricCount > 0) {
-                        "${playlist.songs.size} 首 · $lyricCount 首配词"
-                    } else {
-                        "${playlist.songs.size} 首"
+                    text = when {
+                        locked -> "已加密 · 点击输入密码解锁"
+                        playlist.encrypted -> {
+                            val count = playlist.songs.size
+                            if (lyricCount > 0) "$count 首 · $lyricCount 首配词 · 已解锁"
+                            else "$count 首 · 已解锁"
+                        }
+                        lyricCount > 0 -> "${playlist.songs.size} 首 · $lyricCount 首配词"
+                        else -> "${playlist.songs.size} 首"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Neu.TextSecondary,
@@ -493,13 +545,47 @@ private fun PlaylistCard(
                     containerColor = Neu.SurfaceElevated,
                     shape = NeuShapes.chip,
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("重新扫描", color = Neu.TextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Neu.Accent)
-                        },
-                        onClick = { menuOpen = false; onRescan() },
-                    )
+                    if (playlist.encrypted) {
+                        if (locked) {
+                            DropdownMenuItem(
+                                text = { Text("解锁…", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.LockOpen, contentDescription = null, tint = Neu.Accent)
+                                },
+                                onClick = { menuOpen = false; onUnlock() },
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("锁定", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
+                                },
+                                onClick = { menuOpen = false; onLock() },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("解除加密…", color = Neu.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.LockOpen, contentDescription = null, tint = Neu.TextSecondary)
+                            },
+                            onClick = { menuOpen = false; onDecrypt() },
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("重新扫描", color = Neu.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Neu.Accent)
+                            },
+                            onClick = { menuOpen = false; onRescan() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("加密列表…", color = Neu.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
+                            },
+                            onClick = { menuOpen = false; onEncrypt() },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("移除目录", color = Neu.TextPrimary) },
                         leadingIcon = {

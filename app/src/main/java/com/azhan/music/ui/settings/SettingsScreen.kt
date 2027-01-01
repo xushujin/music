@@ -152,6 +152,18 @@ fun SettingsScreen(
                         scope.launch { app.library.updatePrefs { it.copy(autoResume = value) } }
                     },
                 )
+                Spacer(Modifier.height(14.dp))
+                SwitchRow(
+                    title = "播放出错自动跳过",
+                    subtitle = "遇到损坏或不支持的音频时自动跳到下一首继续播放",
+                    checked = prefs.skipOnError,
+                    onCheckedChange = { value ->
+                        scope.launch {
+                            app.library.updatePrefs { it.copy(skipOnError = value) }
+                            app.player.skipOnError = value
+                        }
+                    },
+                )
             }
 
             // ---- 外观 ----

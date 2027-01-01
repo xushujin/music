@@ -53,6 +53,9 @@ fun AppRoot(app: MusicApp) {
     // 设置页的「到点动作」要在本次会话内生效（播放页里也能临时改）
     LaunchedEffect(prefs.sleepAction) { player.sleepAction = prefs.sleepAction }
 
+    // 「播放出错自动跳过」开关同步到播放控制器
+    LaunchedEffect(prefs.skipOnError) { player.skipOnError = prefs.skipOnError }
+
     // 记住最后播放的歌，供下次启动恢复
     LaunchedEffect(player.currentSongId) {
         player.currentSongId?.let { app.library.rememberLastSong(it) }

@@ -402,6 +402,16 @@ fun PlayerScreen(
                     )
                 }
 
+                player.preparingMessage?.let { message ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = message,
+                        color = Neu.Accent,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
                 player.errorMessage?.let { message ->
                     Spacer(Modifier.height(12.dp))
                     Text(

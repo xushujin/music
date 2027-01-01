@@ -5,10 +5,14 @@ import kotlinx.serialization.Serializable
 /**
  * 一首歌。所有路径都用 SAF 的 content URI 字符串表示，避免申请存储权限。
  *
- * @param id        稳定标识，等于音频文件的 document uri
+ * @param id        稳定标识。扫描时等于音频文件的 document uri；加密后仍保留旧 id，
+ *                  这样收藏、歌词微调、上次播放记录都不会因为文件被加密而失效
+ * @param uri       实际播放/删除用的 document uri。加密后指向隐藏的 .lenc 密文文件
  * @param treeUri   所属的目录树 uri（即 playlist id），用于反查歌词
  * @param relPath   相对目录树根的路径，形如 "专辑/song.mp3"，用于反查歌词
  * @param lrcUri    扫描时配到的同名 .lrc（可能为 null）
+ * @param encrypted 音频文件是否已被 AES-256-CTR 加密
+ * @param lrcEncrypted 歌词文件是否已被加密
  */
 @Serializable
 data class Song(
@@ -24,12 +28,30 @@ data class Song(
     val size: Long = 0L,
     val modified: Long = 0L,
     val lrcUri: String? = null,
+    val encrypted: Boolean = false,
+    val lrcEncrypted: Boolean = false,
 ) {
     val baseName: String get() = fileName.substringBeforeLast('.')
     val displayArtist: String get() = artist?.takeIf { it.isNotBlank() } ?: "未知艺术家"
 }
 
-/** 一个播放列表 = 一个用户添加的目录。 */
+/**
+ * 播放列表的加密元数据。只保存公开的盐值/迭代次数与被密码包裹的文件密钥，
+ * 密码本身不落盘，也无法找回。
+ */
+@Serializable
+data class PlaylistLock(
+    val salt: String,
+    val wrappedKey: String,
+    val iterations: Int = 120_000,
+)
+
+/**
+ * 一个播放列表 = 一个用户添加的目录。
+ *
+ * 加密后的列表落盘时 [songs] 恒为空，歌曲清单放在 [encryptedSongs] 密文里；
+ * 只有输入正确密码解锁后，内存里的 [songs] 才会被填充。锁定时界面看不到任何曲目信息。
+ */
 @Serializable
 data class Playlist(
     val id: String,
@@ -38,7 +60,15 @@ data class Playlist(
     val addedAt: Long = 0L,
     val updatedAt: Long = 0L,
     val songs: List<Song> = emptyList(),
+    val encrypted: Boolean = false,
+    val lock: PlaylistLock? = null,
+    val encryptedSongs: String? = null,
+    val encryptedCount: Int = 0,
+    val encryptedLrcCount: Int = 0,
 )
+
+/** 是否处于「已加密但还没解锁」的状态（用于界面显示锁图标 / 解锁入口）。 */
+val Playlist.isLocked: Boolean get() = encrypted && songs.isEmpty()
 
 /** 歌词相关的用户偏好：颜色、字号、每首歌的时间微调。 */
 @Serializable
@@ -69,6 +99,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
  * @param autoResume  启动时是否把上次播放的歌装回播放器（只装载、不自动播放）
  * @param lastSongId  上次播放的歌曲 id，仅用于上面的恢复
  * @param themeMode   外观。默认跟随系统；浅色/深色是两套独立的拟态配色，不是简单反色
+ * @param skipOnError 播放出错时是否自动跳过当前文件、继续播放下一首
  */
 @Serializable
 data class AppPrefs(
@@ -76,4 +107,5 @@ data class AppPrefs(
     val autoResume: Boolean = true,
     val lastSongId: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val skipOnError: Boolean = true,
 )

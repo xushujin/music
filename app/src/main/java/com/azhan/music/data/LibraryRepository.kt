@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.azhan.music.media.MediaResolver
+import com.azhan.music.security.EncryptionSession
+import com.azhan.music.security.PlaylistCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,8 +14,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.FileNotFoundException
 import java.text.Collator
+import java.util.Base64
 import java.util.Locale
+import java.util.UUID
+import javax.crypto.spec.SecretKeySpec
 
 sealed interface AddResult {
     data class Added(val name: String, val count: Int) : AddResult
@@ -35,6 +42,25 @@ data class ScanState(val playlistName: String, val currentDir: String, val found
 /** 「重新扫描全部目录」的结果，用于给用户一句完整的反馈。 */
 data class RescanSummary(val playlists: Int, val songs: Int, val failed: Int)
 
+/** 播放列表加密/解密进度。 */
+enum class CryptoAction { ENCRYPT, DECRYPT }
+
+data class CryptoProgress(
+    val playlistId: String,
+    val action: CryptoAction,
+    val completed: Int,
+    val total: Int,
+    val currentName: String,
+)
+
+/** 加密 / 解锁 / 解除加密的结果。 */
+sealed interface CryptoResult {
+    data class Encrypted(val count: Int, val failed: List<String>) : CryptoResult
+    data class Unlocked(val count: Int) : CryptoResult
+    data class Decrypted(val count: Int, val failed: List<String>) : CryptoResult
+    data class Failed(val message: String) : CryptoResult
+}
+
 /**
  * 曲库仓库。整个 App 只有一个实例（挂在 Application 上），UI 直接读它的 StateFlow。
  */
@@ -50,6 +76,10 @@ class LibraryRepository(
 
     private val _scanning = MutableStateFlow<ScanState?>(null)
     val scanning: StateFlow<ScanState?> = _scanning.asStateFlow()
+
+    /** 加密 / 解密进度（UI 用来显示不可取消的进度弹窗）。 */
+    private val _cryptoProgress = MutableStateFlow<CryptoProgress?>(null)
+    val cryptoProgress: StateFlow<CryptoProgress?> = _cryptoProgress.asStateFlow()
 
     /** 收藏的歌曲 id。只存 id，取歌时再去曲库里查，避免同一首歌存两份。 */
     private val _favorites = MutableStateFlow<Set<String>>(emptySet())
@@ -67,10 +97,14 @@ class LibraryRepository(
     val prefs: StateFlow<AppPrefs> = _prefs.asStateFlow()
 
     suspend fun load() {
-        _playlists.value = store.playlists.first()
+        // 加密列表启动时一律回到锁定状态：曲目清单只存在密文里，等用户输入密码再解密到内存
+        _playlists.value = store.playlists.first().map { p ->
+            if (p.encrypted) p.copy(songs = emptyList()) else p
+        }
         _favorites.value = store.favorites.first()
         _removed.value = store.removedSongs.first()
         _prefs.value = store.appPrefs.first()
+        MediaResolver(context).clearSecureCache()
     }
 
     suspend fun updatePrefs(transform: (AppPrefs) -> AppPrefs) {
@@ -98,7 +132,8 @@ class LibraryRepository(
 
     /**
      * 收藏列表：按标题排序（和目录内一致）。
-     * 只保留当前曲库里还在的歌 —— 目录被移除后，收藏里的 id 会自然失效被忽略。
+     * 只保留当前曲库里还在的歌 —— 目录被移除后，收藏里的 id 会自然失效被忽略；
+     * 加密列表锁定期间曲目清单为空，收藏也会一并隐藏。
      */
     fun favoriteSongs(): List<Song> {
         val ids = _favorites.value
@@ -154,6 +189,9 @@ class LibraryRepository(
 
     suspend fun rescan(playlistId: String): AddResult {
         val playlist = playlist(playlistId) ?: return AddResult.Failed("目录不存在")
+        if (playlist.encrypted) {
+            return AddResult.Failed("已加密的列表请先解除加密后再扫描")
+        }
         return try {
             val songs = scanTree(playlistId, Uri.parse(playlistId), playlist.name)
             val updated = playlist.copy(songs = songs, updatedAt = System.currentTimeMillis())
@@ -168,7 +206,16 @@ class LibraryRepository(
         }
     }
 
-    suspend fun remove(playlistId: String) {
+    /**
+     * 移除目录（只移除曲库记录，不删除文件）。
+     * 已加密的目录必须先解除加密，否则密文文件留在手机上再也解不开。
+     *
+     * @return true 表示已移除；false 表示目录不存在或处于加密状态。
+     */
+    suspend fun remove(playlistId: String): Boolean {
+        val playlist = playlist(playlistId) ?: return false
+        if (playlist.encrypted) return false
+        EncryptionSession.unregister(playlistId)
         persist(_playlists.value.filterNot { it.id == playlistId })
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
@@ -176,6 +223,357 @@ class LibraryRepository(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
         }
+        return true
+    }
+
+    // ---- 播放列表加密 ----
+
+    fun isUnlocked(playlistId: String): Boolean = EncryptionSession.isUnlocked(playlistId)
+
+    /**
+     * 加密一个播放列表：把目录内每首歌（以及配对的 .lrc）改写成隐藏的随机名密文文件，
+     * 删除原明文文件，并把歌曲清单用 fileKey 加密后落盘。
+     *
+     * 中途个别文件失败（例如权限不足）不会丢数据：失败的原文件保持原样，列表仍会加密，
+     * 并在结果里把失败文件名报给用户。
+     */
+    suspend fun encryptPlaylist(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("这个列表已经加密了")
+        if (playlist.songs.isEmpty()) return CryptoResult.Failed("目录里没有可加密的歌曲")
+        if (password.length < 4) return CryptoResult.Failed("密码至少需要 4 位")
+
+        return withContext(Dispatchers.IO) {
+            ensureTreeWritable(playlistId)
+            val key = PlaylistCrypto.newFileKey()
+            val salt = PlaylistCrypto.newSalt()
+            val iterations = LOCK_ITERATIONS
+            val wrapped = PlaylistCrypto.wrapKey(key, password.toCharArray(), salt, iterations)
+            val lock = PlaylistLock(
+                salt = Base64.getEncoder().encodeToString(salt),
+                wrappedKey = wrapped,
+                iterations = iterations,
+            )
+
+            val songs = playlist.songs
+            val updated = ArrayList<Song>(songs.size)
+            val failed = ArrayList<String>()
+            _cryptoProgress.value = CryptoProgress(playlistId, CryptoAction.ENCRYPT, 0, songs.size, "")
+            try {
+                songs.forEachIndexed { index, song ->
+                    _cryptoProgress.value = CryptoProgress(
+                        playlistId, CryptoAction.ENCRYPT, index, songs.size, song.fileName,
+                    )
+                    try {
+                        updated.add(encryptSongFiles(song, key))
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        updated.add(song)
+                        failed.add("${song.fileName}（${t.message ?: "加密失败"}）")
+                    }
+                    _cryptoProgress.value = CryptoProgress(
+                        playlistId, CryptoAction.ENCRYPT, index + 1, songs.size, song.fileName,
+                    )
+                }
+
+                if (updated.none { it.encrypted }) {
+                    return@withContext CryptoResult.Failed(
+                        "加密失败：${failed.firstOrNull() ?: "没有文件被加密"}"
+                    )
+                }
+
+                EncryptionSession.register(playlistId, key)
+                val sealed = PlaylistCrypto.sealSongs(updated, key)
+                val next = playlist.copy(
+                    songs = updated,
+                    encrypted = true,
+                    lock = lock,
+                    encryptedSongs = sealed,
+                    encryptedCount = updated.size,
+                    encryptedLrcCount = updated.count { it.lrcEncrypted },
+                    updatedAt = System.currentTimeMillis(),
+                )
+                persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                MediaResolver(context).clearAllCache()
+                CryptoResult.Encrypted(updated.count { it.encrypted }, failed)
+            } finally {
+                _cryptoProgress.value = null
+            }
+        }
+    }
+
+    /** 输入密码解锁列表：只把歌曲清单解密到内存，不改动磁盘上的密文文件。 */
+    suspend fun unlockPlaylist(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (!playlist.encrypted) return CryptoResult.Failed("这个列表没有加密")
+        if (playlist.songs.isNotEmpty()) return CryptoResult.Unlocked(playlist.songs.size)
+
+        return withContext(Dispatchers.IO) {
+            val lock = playlist.lock ?: return@withContext CryptoResult.Failed("加密信息已损坏")
+            val key = unwrapLockKey(lock, password)
+                ?: return@withContext CryptoResult.Failed("密码错误")
+            val payload = playlist.encryptedSongs
+                ?: return@withContext CryptoResult.Failed("加密数据缺失")
+            val songs = PlaylistCrypto.openSongs(payload, key)
+                ?: return@withContext CryptoResult.Failed("解密失败，加密数据可能已损坏")
+
+            EncryptionSession.register(playlistId, key)
+            val unlocked = playlist.copy(songs = songs)
+            _playlists.value = _playlists.value.map { if (it.id == playlistId) unlocked else it }
+            CryptoResult.Unlocked(songs.size)
+        }
+    }
+
+    /** 立即锁定：清掉内存里的歌曲清单与密钥，并清空该会话解出来的明文缓存。 */
+    suspend fun lockPlaylist(playlistId: String) {
+        val playlist = playlist(playlistId) ?: return
+        if (!playlist.encrypted) return
+        EncryptionSession.unregister(playlistId)
+        MediaResolver(context).clearSecureCache()
+        _playlists.value = _playlists.value.map {
+            if (it.id == playlistId) it.copy(songs = emptyList()) else it
+        }
+    }
+
+    /**
+     * 解除加密：输入密码后把每个加密文件解密回原来的文件名，并删除密文文件。
+     * 全部还原成功后移除加密信息，目录恢复成普通明文播放列表。
+     */
+    suspend fun decryptPlaylist(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (!playlist.encrypted) return CryptoResult.Failed("这个列表没有加密")
+        val lock = playlist.lock ?: return CryptoResult.Failed("加密信息已损坏")
+        val key = unwrapLockKey(lock, password)
+            ?: return CryptoResult.Failed("密码错误")
+
+        return withContext(Dispatchers.IO) {
+            ensureTreeWritable(playlistId)
+            val songs = playlist.songs.ifEmpty {
+                val payload = playlist.encryptedSongs
+                    ?: return@withContext CryptoResult.Failed("加密数据缺失")
+                PlaylistCrypto.openSongs(payload, key)
+                    ?: return@withContext CryptoResult.Failed("解密失败，加密数据可能已损坏")
+            }
+            EncryptionSession.register(playlistId, key)
+
+            val out = ArrayList<Song>(songs.size)
+            val failed = ArrayList<String>()
+            _cryptoProgress.value = CryptoProgress(playlistId, CryptoAction.DECRYPT, 0, songs.size, "")
+            try {
+                songs.forEachIndexed { index, song ->
+                    _cryptoProgress.value = CryptoProgress(
+                        playlistId, CryptoAction.DECRYPT, index, songs.size, song.fileName,
+                    )
+                    try {
+                        out.add(decryptSongFiles(song, key))
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        out.add(song)
+                        failed.add("${song.fileName}（${t.message ?: "解密失败"}）")
+                    }
+                    _cryptoProgress.value = CryptoProgress(
+                        playlistId, CryptoAction.DECRYPT, index + 1, songs.size, song.fileName,
+                    )
+                }
+
+                val leftEncrypted = out.any { it.encrypted || it.lrcEncrypted }
+                if (!leftEncrypted) {
+                    EncryptionSession.unregister(playlistId)
+                    MediaResolver(context).clearSecureCache()
+                    val next = playlist.copy(
+                        songs = out,
+                        encrypted = false,
+                        lock = null,
+                        encryptedSongs = null,
+                        encryptedCount = 0,
+                        encryptedLrcCount = 0,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                    CryptoResult.Decrypted(out.size, failed)
+                } else {
+                    val next = playlist.copy(
+                        songs = out,
+                        encryptedSongs = PlaylistCrypto.sealSongs(out, key),
+                        encryptedCount = out.size,
+                        encryptedLrcCount = out.count { it.lrcEncrypted },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    persist(_playlists.value.map { if (it.id == playlistId) next else it })
+                    CryptoResult.Decrypted(out.count { !it.encrypted && !it.lrcEncrypted }, failed)
+                }
+            } finally {
+                _cryptoProgress.value = null
+            }
+        }
+    }
+
+    private fun unwrapLockKey(lock: PlaylistLock, password: String): SecretKeySpec? = runCatching {
+        val salt = Base64.getDecoder().decode(lock.salt)
+        PlaylistCrypto.unwrapKey(lock.wrappedKey, password.toCharArray(), salt, lock.iterations)
+    }.getOrNull()
+
+    private fun ensureTreeWritable(playlistId: String) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                Uri.parse(playlistId),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+    }
+
+    private fun parentDirOf(treeUri: String, relPath: String): DocumentFile {
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+            ?: throw IllegalStateException("无法访问目录")
+        val segments = relPath.split('/').filter { it.isNotEmpty() }.dropLast(1)
+        var dir = root
+        for (segment in segments) {
+            val next = dir.findFile(segment)?.takeIf { it.isDirectory }
+                ?: throw IllegalStateException("找不到子目录 $segment")
+            dir = next
+        }
+        return dir
+    }
+
+    private fun createHiddenDoc(parent: DocumentFile): DocumentFile {
+        val name = ".${UUID.randomUUID().toString().replace("-", "")}.lenc"
+        return parent.createFile("application/octet-stream", name)
+            ?: throw IllegalStateException("无法创建加密文件（可能缺少写权限）")
+    }
+
+    private fun deleteDoc(uri: String): Boolean =
+        runCatching { DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete() == true }
+            .getOrDefault(false)
+
+    private fun encryptSongFiles(song: Song, key: SecretKeySpec): Song {
+        if (song.encrypted && !song.lrcEncrypted) return song
+        val parent = parentDirOf(song.treeUri, song.relPath)
+        var newAudio: DocumentFile? = null
+        var newLrc: DocumentFile? = null
+        try {
+            // 1) 先把音频密文写到新文件，原文件先不动
+            newAudio = createHiddenDoc(parent)
+            context.contentResolver.openInputStream(Uri.parse(song.uri))?.use { input ->
+                context.contentResolver.openOutputStream(newAudio.uri, "wt")?.use { out ->
+                    PlaylistCrypto.encryptStream(input, out, key)
+                } ?: throw IllegalStateException("无法写入加密文件")
+            } ?: throw FileNotFoundException("无法读取原文件")
+
+            // 2) 同名歌词也加密成隐藏文件
+            val lrcUri = song.lrcUri
+            if (!song.lrcEncrypted && lrcUri != null) {
+                val bytes = context.contentResolver.openInputStream(Uri.parse(lrcUri))
+                    ?.use { it.readBytes() }
+                if (bytes != null) {
+                    newLrc = createHiddenDoc(parent)
+                    val cipher = PlaylistCrypto.encryptBytes(bytes, key)
+                    context.contentResolver.openOutputStream(newLrc.uri, "wt")?.use { it.write(cipher) }
+                        ?: throw IllegalStateException("无法写入加密歌词")
+                }
+            }
+
+            // 3) 两份密文都写好后再删原文件；音频删不掉则整体回滚
+            if (!deleteDoc(song.uri)) {
+                throw IllegalStateException("无法删除原文件（缺少写权限）")
+            }
+            var encryptedLrcUri: String? = song.lrcUri
+            var lrcEncrypted = song.lrcEncrypted
+            if (newLrc != null && lrcUri != null) {
+                if (deleteDoc(lrcUri)) {
+                    encryptedLrcUri = newLrc.uri.toString()
+                    lrcEncrypted = true
+                } else {
+                    // 歌词删不掉就保留原歌词和原引用，不让它变成读不了的密文
+                    runCatching { newLrc.delete() }
+                    newLrc = null
+                }
+            }
+
+            return song.copy(
+                uri = newAudio.uri.toString(),
+                encrypted = true,
+                lrcUri = encryptedLrcUri,
+                lrcEncrypted = lrcEncrypted,
+            )
+        } catch (t: Throwable) {
+            runCatching { newAudio?.delete() }
+            runCatching { newLrc?.delete() }
+            throw t
+        }
+    }
+
+    private fun decryptSongFiles(song: Song, key: SecretKeySpec): Song {
+        if (!song.encrypted && !song.lrcEncrypted) return song
+        val parent = parentDirOf(song.treeUri, song.relPath)
+        var result = song
+
+        if (result.encrypted) {
+            val doc = parent.createFile(mimeFor(result.fileName), result.fileName)
+                ?: throw IllegalStateException("无法还原文件（可能缺少写权限）")
+            try {
+                context.contentResolver.openInputStream(Uri.parse(result.uri))?.use { input ->
+                    context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
+                        PlaylistCrypto.decryptStream(input, out, key)
+                    } ?: throw IllegalStateException("无法写入还原文件")
+                } ?: throw FileNotFoundException("无法读取加密文件")
+                if (!deleteDoc(result.uri)) {
+                    runCatching { doc.delete() }
+                    throw IllegalStateException("无法删除加密文件")
+                }
+                val actualName = doc.name ?: result.fileName
+                result = result.copy(
+                    uri = doc.uri.toString(),
+                    fileName = actualName,
+                    encrypted = false,
+                )
+            } catch (t: Throwable) {
+                runCatching { doc.delete() }
+                throw t
+            }
+        }
+
+        if (result.lrcEncrypted && result.lrcUri != null) {
+            runCatching {
+                val encryptedLrcUri = result.lrcUri ?: return@runCatching
+                val lrcDoc = parent.createFile("text/plain", "${result.baseName}.lrc")
+                    ?: return@runCatching
+                try {
+                    val encrypted = context.contentResolver.openInputStream(Uri.parse(encryptedLrcUri))
+                        ?.use { it.readBytes() } ?: return@runCatching
+                    val plain = PlaylistCrypto.decryptBytes(encrypted, key) ?: return@runCatching
+                    context.contentResolver.openOutputStream(lrcDoc.uri, "wt")?.use { it.write(plain) }
+                        ?: return@runCatching
+                    if (!deleteDoc(encryptedLrcUri)) {
+                        runCatching { lrcDoc.delete() }
+                        return@runCatching
+                    }
+                    result = result.copy(
+                        lrcUri = lrcDoc.uri.toString(),
+                        lrcEncrypted = false,
+                    )
+                } catch (_: Throwable) {
+                    runCatching { lrcDoc.delete() }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun mimeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "flac" -> "audio/flac"
+        "wav", "wave" -> "audio/x-wav"
+        "m4a", "m4b", "mp4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "ogg", "oga" -> "audio/ogg"
+        "opus" -> "audio/opus"
+        "ape" -> "audio/x-ape"
+        "wma" -> "audio/x-ms-wma"
+        "wv" -> "audio/x-wavpack"
+        "dsf", "dff" -> "audio/x-dsd"
+        else -> "audio/*"
     }
 
     /**
@@ -218,6 +616,11 @@ class LibraryRepository(
 
         if (!deleted) {
             return@withContext DeleteResult.Failed("系统拒绝删除这个文件（可能被其他 App 占用或只读）")
+        }
+
+        // 加密列表解锁状态下删除歌曲：顺带清掉加密歌词，避免留下孤立密文
+        if (song.lrcEncrypted && song.lrcUri != null) {
+            runCatching { DocumentFile.fromSingleUri(context, Uri.parse(song.lrcUri))?.delete() }
         }
 
         removeSongFromLibrary(song)
@@ -382,8 +785,33 @@ class LibraryRepository(
             .sortedWith(Comparator { a, b -> collator.compare(a.title, b.title) })
     }
 
+    /**
+     * 写盘。加密列表永远不把明文歌曲清单写入 DataStore：
+     * 已解锁且有歌曲时先重新用 fileKey 加密清单，再清空 songs 字段。
+     */
     private suspend fun persist(list: List<Playlist>) {
         _playlists.value = list
-        withContext(Dispatchers.IO) { store.savePlaylists(list) }
+        val storage = list.map { p ->
+            if (!p.encrypted) {
+                p
+            } else {
+                val key = EncryptionSession.key(p.id)
+                if (key != null && p.songs.isNotEmpty()) {
+                    p.copy(
+                        songs = emptyList(),
+                        encryptedSongs = PlaylistCrypto.sealSongs(p.songs, key),
+                        encryptedCount = p.songs.size,
+                        encryptedLrcCount = p.songs.count { it.lrcEncrypted },
+                    )
+                } else {
+                    p.copy(songs = emptyList())
+                }
+            }
+        }
+        withContext(Dispatchers.IO) { store.savePlaylists(storage) }
+    }
+
+    companion object {
+        private const val LOCK_ITERATIONS = 120_000
     }
 }
