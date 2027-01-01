@@ -55,6 +55,7 @@ data class CryptoProgress(
 
 /** 加密 / 解锁 / 解除加密的结果。 */
 sealed interface CryptoResult {
+    data class LockSet(val name: String) : CryptoResult
     data class Encrypted(val count: Int, val failed: List<String>) : CryptoResult
     data class Unlocked(val count: Int) : CryptoResult
     data class Decrypted(val count: Int, val failed: List<String>) : CryptoResult
@@ -194,9 +195,14 @@ class LibraryRepository(
         }
         return try {
             val songs = scanTree(playlistId, Uri.parse(playlistId), playlist.name)
-            val updated = playlist.copy(songs = songs, updatedAt = System.currentTimeMillis())
+            // 隐藏的 .lenc 密文不会被扫描到，单曲加密的条目要原样保留，否则密文会变成「孤儿」
+            val kept = playlist.songs.filter { it.encrypted || it.lrcEncrypted }
+            val merged = (songs + kept).distinctBy { it.id }
+            val collator = Collator.getInstance(Locale.CHINA)
+            val sorted = merged.sortedWith(Comparator { a, b -> collator.compare(a.title, b.title) })
+            val updated = playlist.copy(songs = sorted, updatedAt = System.currentTimeMillis())
             persist(_playlists.value.map { if (it.id == playlistId) updated else it })
-            AddResult.Rescanned(playlist.name, songs.size)
+            AddResult.Rescanned(playlist.name, sorted.size)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -208,13 +214,13 @@ class LibraryRepository(
 
     /**
      * 移除目录（只移除曲库记录，不删除文件）。
-     * 已加密的目录必须先解除加密，否则密文文件留在手机上再也解不开。
+     * 只要目录里还有密文（整列表加密或有单曲加密），就必须先解密，否则密文留在手机上再也解不开。
      *
-     * @return true 表示已移除；false 表示目录不存在或处于加密状态。
+     * @return true 表示已移除；false 表示目录不存在或仍有密文。
      */
     suspend fun remove(playlistId: String): Boolean {
         val playlist = playlist(playlistId) ?: return false
-        if (playlist.encrypted) return false
+        if (playlist.encrypted || playlist.songs.any { it.encrypted || it.lrcEncrypted }) return false
         EncryptionSession.unregister(playlistId)
         persist(_playlists.value.filterNot { it.id == playlistId })
         runCatching {
@@ -231,8 +237,52 @@ class LibraryRepository(
     fun isUnlocked(playlistId: String): Boolean = EncryptionSession.isUnlocked(playlistId)
 
     /**
-     * 加密一个播放列表：把目录内每首歌（以及配对的 .lrc）改写成隐藏的随机名密文文件，
-     * 删除原明文文件，并把歌曲清单用 fileKey 加密后落盘。
+     * 设置列表的锁定密码：生成一把随机 fileKey 并用密码包裹成 [PlaylistLock] 保存，
+     * 同时注册到当前会话。**不改动任何音频文件、不锁定歌单**，只是为后续加密准备好密钥。
+     *
+     * 之后无论是「加密整个列表」还是「加密某一首歌」，都复用这把密钥 / 这个密码。
+     */
+    suspend fun setPlaylistLock(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("已加密的列表不用再设置密码")
+        if (playlist.lock != null) return CryptoResult.Failed("这个列表已经设置过锁定密码了")
+        if (password.length < 4) return CryptoResult.Failed("密码至少需要 4 位")
+
+        return withContext(Dispatchers.IO) {
+            val key = PlaylistCrypto.newFileKey()
+            val salt = PlaylistCrypto.newSalt()
+            val wrapped = PlaylistCrypto.wrapKey(key, password.toCharArray(), salt, LOCK_ITERATIONS)
+            val lock = PlaylistLock(
+                salt = Base64.getEncoder().encodeToString(salt),
+                wrappedKey = wrapped,
+                iterations = LOCK_ITERATIONS,
+            )
+            EncryptionSession.register(playlistId, key)
+            val next = playlist.copy(lock = lock, updatedAt = System.currentTimeMillis())
+            persist(_playlists.value.map { if (it.id == playlistId) next else it })
+            CryptoResult.LockSet(playlist.name)
+        }
+    }
+
+    /** 清除列表的锁定密码（仅在没有密文时可行：否则密文会永远解不开）。 */
+    suspend fun clearPlaylistLock(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("请先解除列表加密")
+        val lock = playlist.lock ?: return CryptoResult.Failed("这个列表没有设置锁定密码")
+        if (playlist.songs.any { it.encrypted || it.lrcEncrypted }) {
+            return CryptoResult.Failed("目录里还有加密歌曲，请先全部解密")
+        }
+        if (unwrapLockKey(lock, password) == null) return CryptoResult.Failed("密码错误")
+
+        EncryptionSession.unregister(playlistId)
+        val next = playlist.copy(lock = null, updatedAt = System.currentTimeMillis())
+        persist(_playlists.value.map { if (it.id == playlistId) next else it })
+        return CryptoResult.LockSet(playlist.name)
+    }
+
+    /**
+     * 用列表锁定密码加密整个列表：只把尚未加密的文件改写成隐藏的随机名 `.lenc` 密文并删原明文，
+     * 然后把歌曲清单用同一把 fileKey 加密后落盘、锁定歌单。已单独加密的歌会直接跳过。
      *
      * 中途个别文件失败（例如权限不足）不会丢数据：失败的原文件保持原样，列表仍会加密，
      * 并在结果里把失败文件名报给用户。
@@ -241,19 +291,12 @@ class LibraryRepository(
         val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
         if (playlist.encrypted) return CryptoResult.Failed("这个列表已经加密了")
         if (playlist.songs.isEmpty()) return CryptoResult.Failed("目录里没有可加密的歌曲")
-        if (password.length < 4) return CryptoResult.Failed("密码至少需要 4 位")
+        val lock = playlist.lock ?: return CryptoResult.Failed("请先设置列表锁定密码")
 
         return withContext(Dispatchers.IO) {
             ensureTreeWritable(playlistId)
-            val key = PlaylistCrypto.newFileKey()
-            val salt = PlaylistCrypto.newSalt()
-            val iterations = LOCK_ITERATIONS
-            val wrapped = PlaylistCrypto.wrapKey(key, password.toCharArray(), salt, iterations)
-            val lock = PlaylistLock(
-                salt = Base64.getEncoder().encodeToString(salt),
-                wrappedKey = wrapped,
-                iterations = iterations,
-            )
+            val key = unwrapLockKey(lock, password)
+                ?: return@withContext CryptoResult.Failed("密码错误")
 
             val songs = playlist.songs
             val updated = ArrayList<Song>(songs.size)
@@ -408,6 +451,89 @@ class LibraryRepository(
                 _cryptoProgress.value = null
             }
         }
+    }
+
+    // ---- 单曲加密（目录共用一个密码，逐首加解密） ----
+
+    /**
+     * 用列表锁定密码只加密某一首歌（及同名歌词），不影响同目录其他歌曲，目录本身不锁定。
+     * 要求该列表已通过 [setPlaylistLock] 设置锁定密码；密码须与列表锁定密码一致。
+     * 这样单曲加密过的目录以后也能无缝升级成「整列表加密」。
+     */
+    suspend fun encryptSong(songId: String, password: String): CryptoResult {
+        val song = song(songId) ?: return CryptoResult.Failed("这首歌不在曲库里了")
+        val playlist = playlist(song.treeUri) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("已是整列表加密，请直接解除列表加密")
+        val lock = playlist.lock ?: return CryptoResult.Failed("请先给这个列表设置锁定密码")
+        if (song.encrypted && song.lrcEncrypted) return CryptoResult.Failed("这首歌已经加密了")
+
+        return withContext(Dispatchers.IO) {
+            ensureTreeWritable(playlist.id)
+            val key = unwrapLockKey(lock, password)
+                ?: return@withContext CryptoResult.Failed("密码错误")
+            val updated = try {
+                encryptSongFiles(song, key)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                return@withContext CryptoResult.Failed("加密失败：${t.message ?: "请检查写权限"}")
+            }
+            EncryptionSession.register(playlist.id, key)
+            val next = playlist.copy(
+                songs = playlist.songs.map { if (it.id == song.id) updated else it },
+                updatedAt = System.currentTimeMillis(),
+            )
+            persist(_playlists.value.map { if (it.id == playlist.id) next else it })
+            MediaResolver(context).clearSecureCache()
+            CryptoResult.Encrypted(1, emptyList())
+        }
+    }
+
+    /** 只解密某一首歌，还原成原文件名明文；密码须与该目录的密码一致。 */
+    suspend fun decryptSong(songId: String, password: String): CryptoResult {
+        val song = song(songId) ?: return CryptoResult.Failed("这首歌不在曲库里了")
+        val playlist = playlist(song.treeUri) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("已是整列表加密，请直接解除列表加密")
+        if (!song.encrypted && !song.lrcEncrypted) return CryptoResult.Failed("这首歌没有加密")
+        val lock = playlist.lock ?: return CryptoResult.Failed("加密信息缺失")
+        val key = unwrapLockKey(lock, password) ?: return CryptoResult.Failed("密码错误")
+
+        return withContext(Dispatchers.IO) {
+            ensureTreeWritable(playlist.id)
+            EncryptionSession.register(playlist.id, key)
+            val updated = try {
+                decryptSongFiles(song, key)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                return@withContext CryptoResult.Failed("解密失败：${t.message ?: "请检查写权限"}")
+            }
+            // 列表锁定密码是列表级属性，解密单曲不清除它，之后加密其他歌或整个列表仍可复用
+            val newSongs = playlist.songs.map { if (it.id == song.id) updated else it }
+            val next = playlist.copy(
+                songs = newSongs,
+                updatedAt = System.currentTimeMillis(),
+            )
+            persist(_playlists.value.map { if (it.id == playlist.id) next else it })
+            MediaResolver(context).clearSecureCache()
+            CryptoResult.Decrypted(1, emptyList())
+        }
+    }
+
+    /** 目录是否已有可用的内存密钥（用于播放/读歌词前判断要不要弹密码）。 */
+    fun isDirectoryKeyUnlocked(playlistId: String): Boolean = EncryptionSession.isUnlocked(playlistId)
+
+    /** 只把目录密钥解到内存会话里，不改动磁盘文件：供播放单曲加密的歌时按需解锁。 */
+    suspend fun unlockDirectoryKey(playlistId: String, password: String): CryptoResult {
+        val playlist = playlist(playlistId) ?: return CryptoResult.Failed("目录不存在")
+        if (playlist.encrypted) return CryptoResult.Failed("这是整列表加密，请走解锁列表")
+        val lock = playlist.lock ?: return CryptoResult.Failed("这个目录没有设置锁定密码")
+        if (EncryptionSession.isUnlocked(playlistId)) {
+            return CryptoResult.Unlocked(playlist.songs.count { it.encrypted })
+        }
+        val key = unwrapLockKey(lock, password) ?: return CryptoResult.Failed("密码错误")
+        EncryptionSession.register(playlistId, key)
+        return CryptoResult.Unlocked(playlist.songs.count { it.encrypted })
     }
 
     private fun unwrapLockKey(lock: PlaylistLock, password: String): SecretKeySpec? = runCatching {

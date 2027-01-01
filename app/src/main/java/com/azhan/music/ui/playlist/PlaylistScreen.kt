@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
@@ -186,7 +187,7 @@ fun PlaylistScreen(
                             snackbarHostState.showSnackbar("已移除「${playlist.name}」")
                             onBack()
                         } else {
-                            snackbarHostState.showSnackbar("已加密的目录请先解除加密再移除")
+                            snackbarHostState.showSnackbar("目录里还有加密歌曲，请先解密再移除")
                         }
                     }
                 }) { Text("移除", color = Neu.Accent, fontWeight = FontWeight.SemiBold) }
@@ -387,7 +388,7 @@ fun PlaylistScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 NeuIconButton(
-                    icon = Icons.Filled.Lock,
+                    icon = if (playlist.encrypted) Icons.Filled.Lock else Icons.Filled.LockOpen,
                     onClick = {
                         if (playlist.encrypted) {
                             scope.launch {
@@ -396,14 +397,20 @@ fun PlaylistScreen(
                                 app.library.lockPlaylist(playlist.id)
                                 snackbarHostState.showSnackbar("已锁定「${playlist.name}」")
                             }
+                        } else if (playlist.lock == null) {
+                            cryptoUi.open(CryptoRequest.SetLock(playlist))
                         } else {
                             cryptoUi.open(CryptoRequest.Encrypt(playlist))
                         }
                     },
-                    contentDescription = if (playlist.encrypted) "锁定列表" else "加密列表",
+                    contentDescription = when {
+                        playlist.encrypted -> "锁定列表"
+                        playlist.lock == null -> "设置锁定密码"
+                        else -> "加密列表"
+                    },
                     size = 42.dp,
                     iconSize = 19.dp,
-                    tint = if (playlist.encrypted) Neu.Accent else Neu.TextSecondary,
+                    tint = if (playlist.encrypted || playlist.lock != null) Neu.Accent else Neu.TextSecondary,
                 )
                 Spacer(Modifier.width(8.dp))
                 NeuIconButton(
@@ -431,7 +438,7 @@ fun PlaylistScreen(
                     onClick = {
                         if (playlist.encrypted) {
                             scope.launch {
-                                snackbarHostState.showSnackbar("已加密的目录请先在首页解除加密，再移除目录")
+                                snackbarHostState.showSnackbar("目录里还有加密歌曲，请先解密再移除")
                             }
                         } else {
                             confirmRemove = true
@@ -519,6 +526,32 @@ fun PlaylistScreen(
                             },
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // 整列表加密走自己的解锁/解除加密入口，这里只管单曲加密
+                                    if (!playlist.encrypted) {
+                                        val songEncrypted = song.encrypted || song.lrcEncrypted
+                                        NeuIconButton(
+                                            icon = if (songEncrypted) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                            onClick = {
+                                                if (playlist.lock == null) {
+                                                    // 必须先给列表设锁定密码，单曲加密/解密都复用它
+                                                    cryptoUi.open(CryptoRequest.SetLock(playlist))
+                                                } else {
+                                                    cryptoUi.open(
+                                                        if (songEncrypted) {
+                                                            CryptoRequest.DecryptSong(song, playlist)
+                                                        } else {
+                                                            CryptoRequest.EncryptSong(song, playlist)
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                            contentDescription = if (songEncrypted) "解密这首歌" else "加密这首歌",
+                                            size = 34.dp,
+                                            iconSize = 17.dp,
+                                            tint = if (songEncrypted) Neu.Accent else Neu.TextSecondary,
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                    }
                                     NeuIconButton(
                                         icon = Icons.Outlined.DeleteOutline,
                                         onClick = {
@@ -530,10 +563,11 @@ fun PlaylistScreen(
                                         iconSize = 17.dp,
                                         tint = Neu.TextSecondary,
                                     )
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(2.dp))
                                     FavoriteButton(
                                         isFavorite = song.id in favorites,
                                         songTitle = song.title,
+                                        size = 34.dp,
                                     ) {
                                         scope.launch { app.library.toggleFavorite(song.id) }
                                     }

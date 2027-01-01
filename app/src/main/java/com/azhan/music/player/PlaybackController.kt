@@ -21,6 +21,7 @@ import com.azhan.music.data.SleepAction
 import com.azhan.music.data.Song
 import com.azhan.music.media.MediaResolver
 import com.azhan.music.media.NativelyUnsupported
+import com.azhan.music.security.EncryptionSession
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +95,13 @@ class PlaybackController(private val context: Context) {
 
     /** 设置页开关：播放出错时是否自动跳过当前文件继续下一首。 */
     var skipOnError: Boolean = true
+
+    /**
+     * 播放队列里含「单曲加密但未解锁」的歌曲时回调：
+     * 参数是所属目录 id，UI 弹出目录密码框，解锁成功后调用 retry 重新发起播放。
+     * 由 AppRoot 统一注册，保证从任意页面（首页/目录/收藏/搜索/播放器）发起播放都能触发。
+     */
+    var onNeedUnlock: ((String, () -> Unit) -> Unit)? = null
 
     /** 定时退出：剩余毫秒，0 表示未启用。 */
     var sleepRemainingMs by mutableLongStateOf(0L)
@@ -221,6 +229,14 @@ class PlaybackController(private val context: Context) {
 
     private fun startQueue(songs: List<Song>, startIndex: Int, autoPlay: Boolean) {
         val mediaController = controller ?: return
+        // 队列里若有「单曲加密但目录尚未解锁」的歌，先请用户输入目录密码，解锁成功后重放
+        val lockedSong = songs.firstOrNull { it.encrypted && EncryptionSession.key(it.treeUri) == null }
+        if (lockedSong != null && onNeedUnlock != null) {
+            errorMessage = null
+            preparingMessage = null
+            onNeedUnlock?.invoke(lockedSong.treeUri) { startQueue(songs, startIndex, autoPlay) }
+            return
+        }
         val generation = ++playGeneration
         val index = startIndex.coerceIn(0, songs.lastIndex)
         val startSong = songs[index]

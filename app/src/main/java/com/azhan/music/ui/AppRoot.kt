@@ -20,6 +20,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.azhan.music.MusicApp
+import com.azhan.music.ui.common.CryptoRequest
+import com.azhan.music.ui.common.UnlockSongsCoordinator
+import com.azhan.music.ui.common.rememberCryptoUiState
 import com.azhan.music.ui.favorites.FavoritesScreen
 import com.azhan.music.ui.home.HomeScreen
 import com.azhan.music.ui.lyrics.LyricsScreen
@@ -49,6 +52,13 @@ fun AppRoot(app: MusicApp) {
     val player = app.player
     val playlists by app.library.playlists.collectAsStateWithLifecycle()
     val prefs by app.library.prefs.collectAsStateWithLifecycle()
+    val unlockUi = rememberCryptoUiState()
+
+    // 播放队列里有「单曲加密但未解锁」的歌时，弹目录密码框；解锁成功后重试播放
+    player.onNeedUnlock = { playlistId, retry ->
+        val target = app.library.playlist(playlistId)
+        if (target != null) unlockUi.open(CryptoRequest.UnlockSongs(target, retry))
+    }
 
     // 设置页的「到点动作」要在本次会话内生效（播放页里也能临时改）
     LaunchedEffect(prefs.sleepAction) { player.sleepAction = prefs.sleepAction }
@@ -185,4 +195,6 @@ fun AppRoot(app: MusicApp) {
             LyricsScreen(app = app, onBack = { navController.popBackStack() })
         }
     }
+
+    UnlockSongsCoordinator(app = app, ui = unlockUi)
 }

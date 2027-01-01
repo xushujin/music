@@ -281,6 +281,8 @@ fun HomeScreen(
                                         )
                                     }
                                 },
+                                onSetLock = { cryptoUi.open(CryptoRequest.SetLock(playlist)) },
+                                onClearLock = { cryptoUi.open(CryptoRequest.ClearLock(playlist)) },
                                 onEncrypt = { cryptoUi.open(CryptoRequest.Encrypt(playlist)) },
                                 onUnlock = {
                                     cryptoUi.open(CryptoRequest.Unlock(playlist, openAfter = true))
@@ -300,7 +302,7 @@ fun HomeScreen(
                                         val msg = if (removed) {
                                             "已移除「${playlist.name}」"
                                         } else {
-                                            "已加密的目录请先解除加密再移除"
+                                            "目录里还有加密歌曲，请先解密再移除"
                                         }
                                         snackbarHostState.showSnackbar(msg)
                                     }
@@ -442,6 +444,8 @@ private fun PlaylistCard(
     playlist: Playlist,
     onClick: () -> Unit,
     onRescan: () -> Unit,
+    onSetLock: () -> Unit,
+    onClearLock: () -> Unit,
     onEncrypt: () -> Unit,
     onUnlock: () -> Unit,
     onLock: () -> Unit,
@@ -520,6 +524,9 @@ private fun PlaylistCard(
                             if (lyricCount > 0) "$count 首 · $lyricCount 首配词 · 已解锁"
                             else "$count 首 · 已解锁"
                         }
+                        playlist.lock != null && playlist.songs.any { it.encrypted } ->
+                            "${playlist.songs.size} 首 · 部分已加密"
+                        playlist.lock != null -> "${playlist.songs.size} 首 · 已设锁定密码"
                         lyricCount > 0 -> "${playlist.songs.size} 首 · $lyricCount 首配词"
                         else -> "${playlist.songs.size} 首"
                     },
@@ -578,13 +585,30 @@ private fun PlaylistCard(
                             },
                             onClick = { menuOpen = false; onRescan() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("加密列表…", color = Neu.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
-                            },
-                            onClick = { menuOpen = false; onEncrypt() },
-                        )
+                        if (playlist.lock == null) {
+                            DropdownMenuItem(
+                                text = { Text("设置锁定密码…", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
+                                },
+                                onClick = { menuOpen = false; onSetLock() },
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("加密列表…", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
+                                },
+                                onClick = { menuOpen = false; onEncrypt() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("清除锁定密码…", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.LockOpen, contentDescription = null, tint = Neu.TextSecondary)
+                                },
+                                onClick = { menuOpen = false; onClearLock() },
+                            )
+                        }
                     }
                     DropdownMenuItem(
                         text = { Text("移除目录", color = Neu.TextPrimary) },

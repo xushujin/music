@@ -28,15 +28,27 @@ import com.azhan.music.MusicApp
 import com.azhan.music.data.CryptoProgress
 import com.azhan.music.data.CryptoResult
 import com.azhan.music.data.Playlist
+import com.azhan.music.data.Song
 import com.azhan.music.ui.theme.Neu
 import com.azhan.music.ui.theme.NeuShapes
 import kotlinx.coroutines.launch
 
 /** 加密相关弹窗请求。 */
 sealed interface CryptoRequest {
+    /** 为列表设置锁定密码（前置步骤，之后列表加密与单曲加密都复用它）。 */
+    data class SetLock(val playlist: Playlist) : CryptoRequest
+    /** 清除列表锁定密码（须无密文）。 */
+    data class ClearLock(val playlist: Playlist) : CryptoRequest
+    /** 用已设的列表锁定密码加密所有未加密文件并锁定清单。 */
     data class Encrypt(val playlist: Playlist) : CryptoRequest
     data class Unlock(val playlist: Playlist, val openAfter: Boolean = false) : CryptoRequest
     data class Decrypt(val playlist: Playlist) : CryptoRequest
+    /** 用列表锁定密码单独加密一首歌。 */
+    data class EncryptSong(val song: Song, val playlist: Playlist) : CryptoRequest
+    /** 单曲解密：还原这一首的明文文件。 */
+    data class DecryptSong(val song: Song, val playlist: Playlist) : CryptoRequest
+    /** 播放加密单曲前按需解锁目录密钥；onUnlocked 在解锁成功后回调（用于重试播放）。 */
+    data class UnlockSongs(val playlist: Playlist, val onUnlocked: () -> Unit = {}) : CryptoRequest
 }
 
 /** 首页 / 播放列表页共用的加密弹窗状态。 */
@@ -86,6 +98,30 @@ fun CryptoCoordinator(
                 ui.error = null
                 scope.launch {
                     val message = when (current) {
+                        is CryptoRequest.SetLock -> when (val result = app.library.setPlaylistLock(current.playlist.id, password)) {
+                            is CryptoResult.LockSet -> {
+                                ui.request = null
+                                "已为「${result.name}」设置锁定密码，现在可以加密列表或单独加密歌曲了"
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
+
+                        is CryptoRequest.ClearLock -> when (val result = app.library.clearPlaylistLock(current.playlist.id, password)) {
+                            is CryptoResult.LockSet -> {
+                                ui.request = null
+                                "已清除「${result.name}」的锁定密码"
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
+
                         is CryptoRequest.Encrypt -> when (val result = app.library.encryptPlaylist(current.playlist.id, password)) {
                             is CryptoResult.Encrypted -> {
                                 ui.request = null
@@ -134,6 +170,48 @@ fun CryptoCoordinator(
                             }
                             else -> null
                         }
+
+                        is CryptoRequest.EncryptSong -> when (val result = app.library.encryptSong(current.song.id, password)) {
+                            is CryptoResult.Encrypted -> {
+                                ui.request = null
+                                app.player.removeSongsFromQueue(
+                                    setOf(current.song.id),
+                                    notice = "歌曲已加密，请重新播放并输入密码",
+                                )
+                                "已加密「${current.song.title}」（原文件已替换为隐藏密文）"
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
+
+                        is CryptoRequest.DecryptSong -> when (val result = app.library.decryptSong(current.song.id, password)) {
+                            is CryptoResult.Decrypted -> {
+                                ui.request = null
+                                app.player.removeSongsFromQueue(setOf(current.song.id))
+                                "已解密「${current.song.title}」，还原为原文件"
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
+
+                        is CryptoRequest.UnlockSongs -> when (val result = app.library.unlockDirectoryKey(current.playlist.id, password)) {
+                            is CryptoResult.Unlocked -> {
+                                ui.request = null
+                                current.onUnlocked()
+                                null
+                            }
+                            is CryptoResult.Failed -> {
+                                ui.error = result.message
+                                null
+                            }
+                            else -> null
+                        }
                     }
                     ui.busy = false
                     if (message != null) {
@@ -145,6 +223,37 @@ fun CryptoCoordinator(
     }
 
     progress?.let { CryptoProgressDialog(it) }
+}
+
+/**
+ * 播放加密单曲时的按需解锁弹窗，挂在 AppRoot 上全局生效。
+ * 不渲染进度弹窗，避免与页面级 CryptoCoordinator 重复。
+ */
+@Composable
+fun UnlockSongsCoordinator(app: MusicApp, ui: CryptoUiState) {
+    val scope = rememberCoroutineScope()
+    val request = ui.request as? CryptoRequest.UnlockSongs ?: return
+    PasswordDialog(
+        request = request,
+        busy = ui.busy,
+        error = ui.error,
+        onDismiss = ui::close,
+        onSubmit = { password ->
+            ui.busy = true
+            ui.error = null
+            scope.launch {
+                when (val result = app.library.unlockDirectoryKey(request.playlist.id, password)) {
+                    is CryptoResult.Unlocked -> {
+                        ui.request = null
+                        request.onUnlocked()
+                    }
+                    is CryptoResult.Failed -> ui.error = result.message
+                    else -> Unit
+                }
+                ui.busy = false
+            }
+        },
+    )
 }
 
 /** 锁定列表并停止正在播放的加密歌曲（两个页面共用的动作）。 */
@@ -166,21 +275,42 @@ private fun PasswordDialog(
     var confirm by androidx.compose.runtime.remember(request) { mutableStateOf("") }
     var localError by androidx.compose.runtime.remember(request) { mutableStateOf<String?>(null) }
 
-    val isEncrypt = request is CryptoRequest.Encrypt
+    val isEncryptAction = request is CryptoRequest.Encrypt || request is CryptoRequest.EncryptSong
+    val isDecryptAction = request is CryptoRequest.Decrypt || request is CryptoRequest.DecryptSong ||
+        request is CryptoRequest.ClearLock
+    // 只有「设置列表锁定密码」才是设新密码；其余操作都是输入已设的列表锁定密码
+    val needsNewPassword = request is CryptoRequest.SetLock
     val title = when (request) {
+        is CryptoRequest.SetLock -> "设置「${request.playlist.name}」的锁定密码"
+        is CryptoRequest.ClearLock -> "清除「${request.playlist.name}」的锁定密码"
         is CryptoRequest.Encrypt -> "加密「${request.playlist.name}」"
         is CryptoRequest.Unlock -> "解锁「${request.playlist.name}」"
         is CryptoRequest.Decrypt -> "解除加密「${request.playlist.name}」"
+        is CryptoRequest.EncryptSong -> "加密「${request.song.title}」"
+        is CryptoRequest.DecryptSong -> "解密「${request.song.title}」"
+        is CryptoRequest.UnlockSongs -> "解锁加密歌曲"
     }
     val desc = when (request) {
+        is CryptoRequest.SetLock ->
+            "先为这个列表设置锁定密码，之后「加密列表」和「单独加密歌曲」都会复用这把密码。" +
+                "这一步不会改动任何文件，也不会隐藏歌名。\n\n密码不会保存、也无法找回，请务必牢记。"
+        is CryptoRequest.ClearLock ->
+            "清除后这个列表不再有锁定密码。\n\n需要输入当前密码确认（仅在没有密文时可清除）。"
         is CryptoRequest.Encrypt ->
-            "将用 AES-256 加密目录里的音频与歌词文件，并把它们改成隐藏的密文文件；" +
-                "原文件名会被隐藏。\n\n密码不会保存、也无法找回，忘记密码将无法恢复这些文件。"
+            "将用列表锁定密码把目录里所有尚未加密的音频与歌词改成隐藏的密文文件，并锁定歌曲清单；" +
+                "已经单独加密的歌会直接跳过。\n\n请输入列表锁定密码确认。"
         is CryptoRequest.Unlock ->
             "输入密码后才会在应用内显示并播放这个加密列表的歌曲。"
         is CryptoRequest.Decrypt ->
             "解除加密会把音频和歌词还原成原来的明文文件并删除密文文件。\n\n" +
                 "需要输入当前密码确认。"
+        is CryptoRequest.EncryptSong ->
+            "仅把这首歌（及同名歌词）改成隐藏的密文文件，目录里其他歌曲不受影响，歌名仍然可见。\n\n" +
+                "请输入列表锁定密码确认。"
+        is CryptoRequest.DecryptSong ->
+            "将把这首歌（及同名歌词）还原成原来的明文文件。\n\n请输入列表锁定密码。"
+        is CryptoRequest.UnlockSongs ->
+            "这个目录里有已加密的歌曲，输入列表锁定密码后才能解密播放。"
     }
 
     AlertDialog(
@@ -200,11 +330,11 @@ private fun PasswordDialog(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !busy,
                     singleLine = true,
-                    label = { Text(if (isEncrypt) "设置密码（至少 4 位）" else "密码") },
+                    label = { Text(if (needsNewPassword) "设置密码（至少 4 位）" else "密码") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
-                if (isEncrypt) {
+                if (needsNewPassword) {
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = confirm,
@@ -233,7 +363,7 @@ private fun PasswordDialog(
                 enabled = !busy,
                 onClick = {
                     val pwd = password
-                    if (isEncrypt) {
+                    if (needsNewPassword) {
                         when {
                             pwd.length < 4 -> localError = "密码至少需要 4 位"
                             pwd != confirm -> localError = "两次输入的密码不一致"
@@ -249,9 +379,11 @@ private fun PasswordDialog(
                 Text(
                     text = when {
                         busy -> "处理中…"
-                        isEncrypt -> "开始加密"
-                        request is CryptoRequest.Unlock -> "解锁"
-                        else -> "解除加密"
+                        request is CryptoRequest.SetLock -> "设置密码"
+                        request is CryptoRequest.ClearLock -> "清除密码"
+                        isEncryptAction -> "开始加密"
+                        isDecryptAction -> "解除加密"
+                        else -> "解锁"
                     },
                     color = if (busy) Neu.TextSecondary else Neu.Accent,
                     fontWeight = FontWeight.SemiBold,
