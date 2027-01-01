@@ -14,8 +14,8 @@ android {
         applicationId = "com.azhan.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 17
-        versionName = "2.1.0"
+        versionCode = 18
+        versionName = "2.1.1"
     }
 
     // 签名来源（按优先级）：
@@ -107,6 +107,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     // APE / WMA / DSD 等 ExoPlayer 原生不支持的格式，用内置 FFmpeg 解码并转成 FLAC 缓存播放
     implementation(libs.ffmpeg.kit.audio)
+    // FFmpegKit 的异常封装运行时依赖（R8 release 构建需要）
+    implementation(libs.smart.exception.java)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

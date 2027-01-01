@@ -28,3 +28,4 @@ dist/
 
 # ---- WorkBuddy 项目内存（本机私有，非源码）----
 .workbuddy-ai/
+.workbuddy/
