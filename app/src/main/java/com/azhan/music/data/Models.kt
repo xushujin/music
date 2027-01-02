@@ -65,6 +65,8 @@ data class RecoveryMeta(
     val sealedSongs: String,
     /** 这个目录当时是「整列表加密」还是只加密了部分单曲 */
     val encryptedPlaylist: Boolean = false,
+    /** 这个目录设置了列表锁定（歌名与清单在应用内受密码保护） */
+    val listLocked: Boolean = false,
 )
 
 /**
@@ -82,6 +84,11 @@ data class Playlist(
     val updatedAt: Long = 0L,
     val songs: List<Song> = emptyList(),
     val encrypted: Boolean = false,
+    /**
+     * 是否启用了列表锁定：歌曲清单用 fileKey 密封保存，锁定后/重启后隐藏歌名，需输入密码解锁。
+     * 与音频文件本身是否加密无关（文件可以仍是明文）。
+     */
+    val listLocked: Boolean = false,
     val lock: PlaylistLock? = null,
     val encryptedSongs: String? = null,
     val encryptedCount: Int = 0,
@@ -89,7 +96,10 @@ data class Playlist(
 )
 
 /** 是否处于「已加密但还没解锁」的状态（用于界面显示锁图标 / 解锁入口）。 */
-val Playlist.isLocked: Boolean get() = encrypted && songs.isEmpty()
+val Playlist.isLocked: Boolean get() = (encrypted || listLocked) && songs.isEmpty()
+
+/** 列表是否受锁定保护（整列表加密或单独设置的列表锁定）。 */
+val Playlist.isListProtected: Boolean get() = encrypted || listLocked
 
 /** 歌词相关的用户偏好：颜色、字号、每首歌的时间微调。 */
 @Serializable

@@ -304,12 +304,12 @@ fun HomeScreen(
                                 onDecrypt = { cryptoUi.open(CryptoRequest.Decrypt(playlist)) },
                                 onRemove = {
                                     scope.launch {
-                                        val removed = app.library.remove(playlist.id)
-                                        val msg = if (removed) {
-                                            "已移除「${playlist.name}」"
-                                        } else {
-                                            "目录里还有加密歌曲，请先解密再移除"
-                                        }
+                        val removed = app.library.remove(playlist.id)
+                        val msg = if (removed) {
+                            "已移除「${playlist.name}」"
+                        } else {
+                            "目录里还有加密歌曲或列表已锁定，请先解锁并解密再移除"
+                        }
                                         snackbarHostState.showSnackbar(msg)
                                     }
                                 },
@@ -500,12 +500,12 @@ private fun PlaylistCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (playlist.encrypted) {
+                    imageVector = if (playlist.encrypted || playlist.listLocked) {
                         if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen
                     } else {
                         Icons.Filled.Folder
                     },
-                    contentDescription = if (playlist.encrypted) "已加密" else null,
+                    contentDescription = if (playlist.encrypted || playlist.listLocked) "已锁定" else null,
                     tint = Neu.Accent,
                     modifier = Modifier.size(24.dp),
                 )
@@ -525,14 +525,15 @@ private fun PlaylistCard(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = when {
-                        locked -> "已加密 · 点击输入密码解锁"
+                        locked -> if (playlist.encrypted) "已加密 · 点击输入密码解锁" else "已锁定 · 点击输入密码解锁"
                         playlist.encrypted -> {
                             val count = playlist.songs.size
                             if (lyricCount > 0) "$count 首 · $lyricCount 首配词 · 已解锁"
                             else "$count 首 · 已解锁"
                         }
-                        playlist.lock != null && playlist.songs.any { it.encrypted } ->
+                        playlist.songs.any { it.encrypted || it.lrcEncrypted } ->
                             "${playlist.songs.size} 首 · 部分已加密"
+                        playlist.listLocked -> "${playlist.songs.size} 首 · 已解锁（锁定已开启）"
                         playlist.lock != null -> "${playlist.songs.size} 首 · 已设锁定密码"
                         lyricCount > 0 -> "${playlist.songs.size} 首 · $lyricCount 首配词"
                         else -> "${playlist.songs.size} 首"
@@ -585,22 +586,41 @@ private fun PlaylistCard(
                             onClick = { menuOpen = false; onDecrypt() },
                         )
                     } else {
-                        DropdownMenuItem(
-                            text = { Text("重新扫描", color = Neu.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Neu.Accent)
-                            },
-                            onClick = { menuOpen = false; onRescan() },
-                        )
+                        if (!locked) {
+                            DropdownMenuItem(
+                                text = { Text("重新扫描", color = Neu.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = Neu.Accent)
+                                },
+                                onClick = { menuOpen = false; onRescan() },
+                            )
+                        }
                         if (playlist.lock == null) {
                             DropdownMenuItem(
-                                text = { Text("设置锁定密码…", color = Neu.TextPrimary) },
+                                text = { Text("设置密码…", color = Neu.TextPrimary) },
                                 leadingIcon = {
                                     Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
                                 },
                                 onClick = { menuOpen = false; onSetLock() },
                             )
                         } else {
+                            if (locked) {
+                                DropdownMenuItem(
+                                    text = { Text("解锁…", color = Neu.TextPrimary) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.LockOpen, contentDescription = null, tint = Neu.Accent)
+                                    },
+                                    onClick = { menuOpen = false; onUnlock() },
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("锁定列表", color = Neu.TextPrimary) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Lock, contentDescription = null, tint = Neu.Accent)
+                                    },
+                                    onClick = { menuOpen = false; onLock() },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("加密列表…", color = Neu.TextPrimary) },
                                 leadingIcon = {

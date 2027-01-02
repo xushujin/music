@@ -124,7 +124,7 @@ fun CryptoCoordinator(
                         is CryptoRequest.SetLock -> when (val result = app.library.setPlaylistLock(request.playlist.id, password)) {
                             is CryptoResult.LockSet -> {
                                 ui.request = null
-                                "已为「${result.name}」设置锁定密码，现在可以加密列表或单独加密歌曲了"
+                                "已为「${result.name}」设置密码并锁定列表"
                             }
                             is CryptoResult.Failed -> {
                                 ui.error = result.message
@@ -162,7 +162,7 @@ fun CryptoCoordinator(
                             is CryptoResult.Decrypted -> {
                                 ui.request = null
                                 if (result.failed.isEmpty()) {
-                                    "已解除加密「${request.playlist.name}」，还原 ${result.count} 首"
+                                    "已解除加密「${request.playlist.name}」，还原 ${result.count} 首，列表保持锁定"
                                 } else {
                                     "已还原 ${result.count} 首，仍有 ${result.failed.size} 首未还原（列表保持加密）：${result.failed.first()}"
                                 }
@@ -343,15 +343,17 @@ private fun PasswordDialog(
     }
     val desc = when (request) {
         is CryptoRequest.SetLock ->
-            "先为这个列表设置锁定密码，之后「加密列表」和「单独加密歌曲」都会直接用这把密码，无需再输。" +
-                "这一步不会改动任何文件，也不会隐藏歌名。\n\n密码不会保存、也无法找回，请务必牢记。"
+            "为这个列表设置锁定密码，设置后列表会立即锁定：歌名与歌曲列表在应用内隐藏，需要输入密码才能查看。\n\n" +
+                "这一步不会改动任何文件，音频文件是否加密由「加密列表」或单曲加密单独决定。\n\n" +
+                "密码不会保存、也无法找回，请务必牢记。"
         is CryptoRequest.ClearLock ->
-            "清除后这个列表不再有锁定密码。\n\n需要输入当前密码确认（仅在没有密文时可清除）。"
+            "清除后这个列表不再有锁定密码，已锁定的列表会恢复为直接可见。\n\n" +
+                "需要输入当前密码确认（仅在没有密文时可清除）。"
         is CryptoRequest.Encrypt ->
-            "将用列表锁定密码把目录里所有尚未加密的音频与歌词改成隐藏的密文文件，并锁定歌曲清单；" +
+            "将用列表锁定密码把目录里所有尚未加密的音频与歌词改成隐藏的密文文件；" +
                 "已经单独加密的歌会直接跳过。\n\n请输入列表锁定密码确认。"
         is CryptoRequest.Unlock ->
-            "输入密码后才会在应用内显示并播放这个加密列表的歌曲。"
+            "输入密码后才会在应用内显示并播放这个锁定列表的歌曲。"
         is CryptoRequest.Decrypt ->
             "解除加密会把音频和歌词还原成原来的明文文件并删除密文文件。\n\n" +
                 "需要输入当前密码确认。"
