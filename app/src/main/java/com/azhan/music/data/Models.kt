@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * @param treeUri   所属的目录树 uri（即 playlist id），用于反查歌词
  * @param relPath   相对目录树根的路径，形如 "专辑/song.mp3"，用于反查歌词
  * @param lrcUri    扫描时配到的同名 .lrc（可能为 null）
- * @param encrypted 音频文件是否已被 AES-256-CTR 加密
+ * @param encrypted 音频文件是否已被 QYENC002 密文替换
  * @param lrcEncrypted 歌词文件是否已被加密
  */
 @Serializable
@@ -51,23 +51,27 @@ data class PlaylistLock(
 )
 
 /**
- * 写在加密目录根下的恢复元数据（隐藏文件 `.lqenc.meta`）。
- *
- * 只包含公开的盐 / 迭代次数、被密码包裹的 fileKey，以及用 fileKey 密封的歌曲清单；
- * 没有密码既解不出 fileKey，也看不到歌名，更无法还原文件。
- * 作用：卸载应用后重装，仍可用原密码把加密目录重新导入并解密。
+ * 自描述密文（QYENC002）头部里用 AES-GCM 加密保存的元数据。
+ * 只有输入正确密码解开 fileKey 后才能读到，用于脱离数据库独立恢复原文件信息。
  */
 @Serializable
-data class RecoveryMeta(
-    val version: Int = 1,
-    val name: String = "",
-    val lock: PlaylistLock,
-    val sealedSongs: String,
-    /** 这个目录当时是「整列表加密」还是只加密了部分单曲 */
-    val encryptedPlaylist: Boolean = false,
-    /** 这个目录设置了列表锁定（歌名与清单在应用内受密码保护） */
-    val listLocked: Boolean = false,
-)
+data class EncryptedFileMeta(
+    /** 原文件相对目录根的路径，如 "专辑/song.flac" 或 "专辑/song.lrc" */
+    val relPath: String,
+    /** 原文件名（含扩展名） */
+    val fileName: String,
+    /** 歌曲显示名（歌词则为文件名） */
+    val title: String,
+    /** 原明文大小（字节） */
+    val size: Long,
+    /** audio（音频）或 lrc（歌词） */
+    val kind: String = KIND_AUDIO,
+) {
+    companion object {
+        const val KIND_AUDIO = "audio"
+        const val KIND_LRC = "lrc"
+    }
+}
 
 /**
  * 一个播放列表 = 一个用户添加的目录。
